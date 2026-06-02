@@ -4,6 +4,8 @@ Run from workspace root: python scripts/fix_ids.py
 """
 import re, sys
 
+import utils.transport
+import utils.session
 def read(path):
     with open(path, encoding="utf-8") as f:
         return f.read()
