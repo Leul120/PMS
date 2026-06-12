@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -18,10 +19,13 @@ import java.util.List;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    private static final String SUPER = "ROLE_SUPER_ADMIN";
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -30,40 +34,84 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                // Swagger & actuator
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/actuator/**").permitAll()
-                // CORS preflight
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
-                // ── Requisitions ──────────────────────────────────────────
-                // GET requisitions - internal roles + director/super-admin
                 .requestMatchers(HttpMethod.GET, "/api/procurement/requisitions", "/api/procurement/requisitions/**")
-                    .hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "REQUESTER", "SUPER_ADMIN")
-                // POST approve requisition - ADMIN, MANAGER, DIRECTOR
+                    .hasAnyAuthority("requisitions:create", "requisitions:approve", "po:read", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/procurement/requisitions/*/approve")
-                    .hasAnyRole("ADMIN", "MANAGER", "DIRECTOR", "SUPER_ADMIN")
+                    .hasAnyAuthority("requisitions:approve", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/procurement/requisitions/*/submit")
-                    .hasAnyRole("ADMIN", "OFFICER", "MANAGER", "REQUESTER", "SUPER_ADMIN")
-                // POST create requisition - ADMIN, OFFICER, MANAGER, REQUESTER
+                    .hasAnyAuthority("requisitions:create", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/requisitions/*/cancel")
+                    .hasAnyAuthority("requisitions:create", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/requisitions/*/split")
+                    .hasAnyAuthority("requisitions:split", "requisitions:create", "rfq:create", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/procurement/requisitions/*")
+                    .hasAnyAuthority("requisitions:create", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/procurement/requisitions")
-                    .hasAnyRole("ADMIN", "OFFICER", "MANAGER", "REQUESTER", "SUPER_ADMIN")
+                    .hasAnyAuthority("requisitions:create", SUPER)
 
-                // ── Purchase Orders ───────────────────────────────────────
-                // GET purchase orders - all roles including vendor (vendors see their own POs)
                 .requestMatchers(HttpMethod.GET, "/api/purchase-orders", "/api/purchase-orders/**")
-                    .hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                // POST approve/reject purchase order - ADMIN, MANAGER, DIRECTOR, SUPER_ADMIN
+                    .hasAnyAuthority("po:read", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/purchase-orders/*/approve", "/api/purchase-orders/*/reject")
-                    .hasAnyRole("ADMIN", "MANAGER", "DIRECTOR", "SUPER_ADMIN")
-                // POST create purchase order - ADMIN, OFFICER, SUPER_ADMIN
+                    .hasAnyAuthority("po:approve", "po:reject", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/purchase-orders/*/acknowledge")
+                    .hasAnyAuthority("po:acknowledge", "po:read", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/purchase-orders")
-                    .hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                // PUT status change - ADMIN, OFFICER, MANAGER, SUPER_ADMIN
+                    .hasAnyAuthority("po:create", SUPER)
                 .requestMatchers(HttpMethod.PUT, "/api/purchase-orders/*/status")
-                    .hasAnyRole("ADMIN", "OFFICER", "MANAGER", "SUPER_ADMIN")
-                // PUT update purchase order - ADMIN, OFFICER, SUPER_ADMIN
+                    .hasAnyAuthority("po:create", "po:approve", SUPER)
                 .requestMatchers(HttpMethod.PUT, "/api/purchase-orders/*")
-                    .hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
+                    .hasAnyAuthority("po:create", SUPER)
+
+                .requestMatchers(HttpMethod.GET, "/api/procurement/contracts", "/api/procurement/contracts/**")
+                    .hasAnyAuthority("contracts:read", "contracts:manage", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/contracts", "/api/procurement/contracts/*/activate", "/api/procurement/contracts/*/cancel")
+                    .hasAnyAuthority("contracts:manage", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/procurement/contracts/*")
+                    .hasAnyAuthority("contracts:manage", SUPER)
+
+                .requestMatchers(HttpMethod.GET, "/api/procurement/delegations", "/api/procurement/delegations/**")
+                    .hasAnyAuthority("workflows:manage", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/delegations", "/api/procurement/delegations/*/deactivate")
+                    .hasAnyAuthority("workflows:manage", SUPER)
+
+                .requestMatchers(HttpMethod.GET, "/api/procurement/workflows", "/api/procurement/workflows/**")
+                    .hasAnyAuthority("workflows:read", "workflows:manage", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/procurement/workflows")
+                    .hasAnyAuthority("workflows:manage", SUPER)
+
+                .requestMatchers(HttpMethod.GET, "/api/procurement/budgets", "/api/procurement/budgets/**")
+                    .hasAnyAuthority("budgets:read", "budgets:manage", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/budgets")
+                    .hasAnyAuthority("budgets:manage", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/procurement/budgets/*")
+                    .hasAnyAuthority("budgets:manage", SUPER)
+
+                .requestMatchers(HttpMethod.GET, "/api/procurement/change-orders/**",
+                        "/api/procurement/purchase-orders/*/change-orders")
+                    .hasAnyAuthority("po:read", "po:change-order", "po:approve", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/purchase-orders/*/change-orders",
+                        "/api/procurement/change-orders/*/submit")
+                    .hasAnyAuthority("po:change-order", "po:create", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/change-orders/*/approve",
+                        "/api/procurement/change-orders/*/reject")
+                    .hasAnyAuthority("po:approve", "po:reject", SUPER)
+
+                .requestMatchers(HttpMethod.GET, "/api/procurement/policies", "/api/procurement/policies/**")
+                    .hasAnyAuthority("policies:read", "policies:manage", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/policies", "/api/procurement/policies/*/deactivate")
+                    .hasAnyAuthority("policies:manage", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/procurement/policies/*")
+                    .hasAnyAuthority("policies:manage", SUPER)
+
+                .requestMatchers(HttpMethod.GET, "/api/procurement/attachments", "/api/procurement/attachments/**")
+                    .hasAnyAuthority("po:read", "requisitions:create", "attachments:manage", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/attachments")
+                    .hasAnyAuthority("po:create", "requisitions:create", "attachments:manage", SUPER)
+                .requestMatchers(HttpMethod.DELETE, "/api/procurement/attachments/*")
+                    .hasAnyAuthority("attachments:manage", "po:create", SUPER)
 
                 .anyRequest().authenticated()
             )
@@ -84,5 +132,3 @@ public class SecurityConfig {
         return source;
     }
 }
-
-

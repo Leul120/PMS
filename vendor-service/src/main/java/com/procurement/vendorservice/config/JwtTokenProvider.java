@@ -53,4 +53,15 @@ public class JwtTokenProvider {
         Claims claims = Jwts.parser().verifyWith(jwtSecret).build().parseSignedClaims(token).getPayload();
         return claims.get("role", String.class);
     }
+
+    public String getPermissionsFromToken(String token) {
+        Claims claims = Jwts.parser().verifyWith(jwtSecret).build().parseSignedClaims(token).getPayload();
+        Object raw = claims.get("permissions");
+        if (raw == null) return "";
+        if (raw instanceof String s) return s;
+        if (raw instanceof java.util.Collection<?> c) {
+            return c.stream().map(Object::toString).reduce((a, b) -> a + "," + b).orElse("");
+        }
+        return raw.toString();
+    }
 }

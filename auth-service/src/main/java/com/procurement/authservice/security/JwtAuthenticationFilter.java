@@ -15,6 +15,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 @Component
@@ -40,9 +41,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String role = tokenProvider.getRoleFromToken(jwt);
                 Long tenantId = tokenProvider.getTenantIdFromToken(jwt);
 
-                List<SimpleGrantedAuthority> authorities = List.of(
-                    new SimpleGrantedAuthority("ROLE_" + role.toUpperCase())
-                );
+                List<SimpleGrantedAuthority> authorities = new ArrayList<>();
+                if (role != null && !role.isBlank()) {
+                    authorities.add(new SimpleGrantedAuthority("ROLE_" + role.toUpperCase()));
+                }
+                String permissionsClaim = tokenProvider.getPermissionsFromToken(jwt);
+                if (permissionsClaim != null && !permissionsClaim.isBlank()) {
+                    for (String p : permissionsClaim.split(",")) {
+                        String key = p.trim();
+                        if (!key.isEmpty()) {
+                            authorities.add(new SimpleGrantedAuthority(key));
+                        }
+                    }
+                }
 
                 TenantAwareAuthenticationToken authentication =
                     new TenantAwareAuthenticationToken(userId, email, authorities, tenantId);

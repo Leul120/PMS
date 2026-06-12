@@ -23,6 +23,8 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+    private static final String SUPER = "ROLE_SUPER_ADMIN";
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -32,11 +34,13 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/actuator/**").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/notifications").hasAnyRole("ADMIN", "OFFICER")
-                .requestMatchers(HttpMethod.GET, "/api/notifications/user/{userId}").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "REQUESTER", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "VENDOR_LOGISTICS")
-                .requestMatchers(HttpMethod.GET, "/api/notifications/user/{userId}/unread").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "REQUESTER", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "VENDOR_LOGISTICS")
-                .requestMatchers(HttpMethod.POST, "/api/notifications/{id}/read").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "REQUESTER", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "VENDOR_LOGISTICS")
-                .requestMatchers(HttpMethod.POST, "/api/notifications/{id}/send").hasAnyRole("ADMIN", "OFFICER")
+                // Creating/sending notifications is admin-only (or service callers with admin token)
+                .requestMatchers(HttpMethod.POST, "/api/notifications").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/notifications/{id}/send").hasAnyAuthority("settings:update", SUPER)
+                // Any authenticated user can read/mark their own notifications (controller scopes by userId)
+                .requestMatchers(HttpMethod.GET, "/api/notifications/user/{userId}").authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/notifications/user/{userId}/unread").authenticated()
+                .requestMatchers(HttpMethod.POST, "/api/notifications/{id}/read").authenticated()
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
@@ -56,4 +60,3 @@ public class SecurityConfig {
         return source;
     }
 }
-

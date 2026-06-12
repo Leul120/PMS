@@ -23,6 +23,8 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+    private static final String SUPER = "ROLE_SUPER_ADMIN";
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -32,16 +34,10 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/actuator/**").permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-
-                // POST /api/scores/calculate/** and /recalculate-all - SUPER_ADMIN only
-                .requestMatchers(HttpMethod.POST, "/api/scores/calculate/**",
-                                 "/api/scores/recalculate-all")
-                    .hasRole("SUPER_ADMIN")
-
-                // GET /api/scores/** - vendors can read their own scores; controller filters by vendorId
+                .requestMatchers(HttpMethod.POST, "/api/scores/calculate/**", "/api/scores/recalculate-all")
+                    .hasAnyAuthority("scoring:calculate", SUPER)
                 .requestMatchers(HttpMethod.GET, "/api/scores/**")
-                    .hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-
+                    .hasAnyAuthority("scoring:read", SUPER)
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

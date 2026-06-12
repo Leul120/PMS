@@ -23,6 +23,8 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+    private static final String SUPER = "ROLE_SUPER_ADMIN";
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -32,35 +34,37 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                // Vendor registration (admin/officer create on behalf; vendor admin registers own company)
-                .requestMatchers(HttpMethod.POST, "/api/vendors/register").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN", "VENDOR_ADMIN")
-                // Vendor list
-                .requestMatchers(HttpMethod.GET, "/api/vendors").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN")
-                // Vendor by status
-                .requestMatchers(HttpMethod.GET, "/api/vendors/status/**").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN")
-                // Categories — permitAll for service-to-service lookups (e.g. rfq-bidding-service → vendor-service)
+                .requestMatchers(HttpMethod.POST, "/api/vendors/register")
+                    .hasAnyAuthority("vendors:create", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/vendors")
+                    .hasAnyAuthority("vendors:read", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/vendors/status/**")
+                    .hasAnyAuthority("vendors:read", SUPER)
                 .requestMatchers(HttpMethod.GET, "/api/vendors/categories/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/vendors/categories").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/vendors/categories").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                // Documents
-                .requestMatchers(HttpMethod.GET, "/api/vendors/documents/expiring").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.DELETE, "/api/vendors/documents/**").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.GET, "/api/vendors/documents/*/file").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.POST, "/api/vendors/*/documents").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN", "VENDOR_ADMIN")
-                .requestMatchers(HttpMethod.GET, "/api/vendors/*/documents").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                // Vendor verify
-                .requestMatchers(HttpMethod.POST, "/api/vendors/*/verify").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                // Vendor status update
-                .requestMatchers(HttpMethod.PUT, "/api/vendors/*/status").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                // Vendor by user
-                .requestMatchers(HttpMethod.GET, "/api/vendors/user/**").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                // Batch lookup — used by internal service-to-service calls (no JWT)
+                .requestMatchers(HttpMethod.POST, "/api/vendors/categories")
+                    .hasAnyAuthority("vendors:create", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/vendors/documents/expiring")
+                    .hasAnyAuthority("vendors:read", SUPER)
+                .requestMatchers(HttpMethod.DELETE, "/api/vendors/documents/**")
+                    .hasAnyAuthority("vendors:update", "vendors:delete", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/vendors/documents/*/file")
+                    .hasAnyAuthority("vendors:read", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/vendors/*/documents")
+                    .hasAnyAuthority("vendors:update", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/vendors/*/documents")
+                    .hasAnyAuthority("vendors:read", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/vendors/*/verify")
+                    .hasAnyAuthority("vendors:verify", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/vendors/*/status")
+                    .hasAnyAuthority("vendors:update", "vendors:verify", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/vendors/user/**")
+                    .hasAnyAuthority("vendors:read", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/vendors/batch").permitAll()
-                // Tenant vendor IDs — used by rfq-bidding-service for email notifications (no JWT)
                 .requestMatchers(HttpMethod.GET, "/api/vendors/by-tenant/**").permitAll()
-                // Single vendor get — permitAll so procurement-service can call without JWT
                 .requestMatchers(HttpMethod.GET, "/api/vendors/*").permitAll()
-                .requestMatchers(HttpMethod.PUT, "/api/vendors/*").hasAnyRole("ADMIN", "OFFICER", "VENDOR_ADMIN")
+                .requestMatchers(HttpMethod.PUT, "/api/vendors/*")
+                    .hasAnyAuthority("vendors:update", SUPER)
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

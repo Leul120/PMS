@@ -23,6 +23,8 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+    private static final String SUPER = "ROLE_SUPER_ADMIN";
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -30,34 +32,43 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                // Swagger & actuator
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/actuator/**").permitAll()
-                // OPTIONS requests
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
 
-                // ── Deliveries ──────────────────────────────────────────────
-                .requestMatchers(HttpMethod.GET, "/api/deliveries/**").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.PUT, "/api/deliveries/*/status").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.POST, "/api/deliveries").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_FINANCE")
+                .requestMatchers(HttpMethod.GET, "/api/deliveries/**")
+                    .hasAnyAuthority("deliveries:read", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/deliveries/*/status")
+                    .hasAnyAuthority("deliveries:update", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/deliveries")
+                    .hasAnyAuthority("deliveries:update", SUPER)
 
-                // ── Invoices ────────────────────────────────────────────────
-                .requestMatchers(HttpMethod.GET, "/api/invoices/**").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.GET, "/api/invoices/vendor/**").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.POST, "/api/invoices/{invoiceId}/validate").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.POST, "/api/invoices/{invoiceId}/mark-paid").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.POST, "/api/invoices/{invoiceId}/dispute").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.POST, "/api/invoices").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
+                .requestMatchers(HttpMethod.GET, "/api/invoices/**")
+                    .hasAnyAuthority("invoices:read", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/invoices/{invoiceId}/validate")
+                    .hasAnyAuthority("three-way-match:validate", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/invoices/{invoiceId}/mark-paid")
+                    .hasAnyAuthority("invoices:mark-paid", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/invoices/{invoiceId}/dispute")
+                    .hasAnyAuthority("invoices:dispute", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/invoices")
+                    .hasAnyAuthority("invoices:create", SUPER)
 
-                // ── Three-Way Match ─────────────────────────────────────────
-                .requestMatchers(HttpMethod.POST, "/api/threewaymatch/validate").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.GET, "/api/threewaymatch/**").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/threewaymatch/validate")
+                    .hasAnyAuthority("three-way-match:validate", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/threewaymatch/**")
+                    .hasAnyAuthority("three-way-match:validate", "invoices:read", SUPER)
 
-                // ── Disputes ────────────────────────────────────────────────
-                .requestMatchers(HttpMethod.POST, "/api/disputes/{disputeId}/resolve").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "SUPER_ADMIN")
-                .requestMatchers(HttpMethod.POST, "/api/disputes").hasAnyRole("ADMIN", "OFFICER", "VENDOR", "VENDOR_ADMIN", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.GET, "/api/disputes/{disputeId}").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.GET, "/api/disputes/status/**").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                .requestMatchers(HttpMethod.GET, "/api/disputes").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
+                .requestMatchers(HttpMethod.GET, "/api/settings/match-tolerance")
+                    .hasAnyAuthority("settings:read", "three-way-match:validate", "settings:update", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/settings/match-tolerance")
+                    .hasAnyAuthority("settings:update", SUPER)
+
+                .requestMatchers(HttpMethod.POST, "/api/disputes/{disputeId}/resolve")
+                    .hasAnyAuthority("disputes:resolve", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/disputes")
+                    .hasAnyAuthority("invoices:dispute", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/disputes/**")
+                    .hasAnyAuthority("invoices:read", "disputes:resolve", SUPER)
 
                 .anyRequest().authenticated()
             )
@@ -78,5 +89,3 @@ public class SecurityConfig {
         return source;
     }
 }
-
-

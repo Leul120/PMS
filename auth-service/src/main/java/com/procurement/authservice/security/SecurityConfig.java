@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -22,10 +23,14 @@ import java.util.List;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    /** Platform super-admin may bypass where noted; otherwise permission keys only. */
+    private static final String SUPER = "ROLE_SUPER_ADMIN";
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -34,60 +39,49 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                // Preflight requests
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-
-                // Public auth endpoints
                 .requestMatchers("/api/auth/login", "/api/auth/register",
                                  "/api/auth/forgot-password", "/api/auth/reset-password").permitAll()
-
-                // Swagger / OpenAPI
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
 
-                // Super-admin exclusive endpoints (cross-tenant)
-                .requestMatchers("/api/super-admin/**").hasRole("SUPER_ADMIN")
+                .requestMatchers("/api/super-admin/**").hasAuthority(SUPER)
 
-                // Current-user profile (any authenticated user)
                 .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
 
-                // User list (VENDOR_ADMIN can see their own tenant's users)
                 .requestMatchers(HttpMethod.GET, "/api/auth/users")
-                    .hasAnyRole("SUPER_ADMIN", "ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "VENDOR_ADMIN")
-
-                // Vendor team invitation
+                    .hasAnyAuthority("users:read", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/auth/invite")
-                    .hasRole("VENDOR_ADMIN")
-
-                // User profile by ID
+                    .hasAnyAuthority("users:create", SUPER)
                 .requestMatchers(HttpMethod.GET, "/api/auth/users/{userId}")
-                    .hasAnyRole("SUPER_ADMIN", "ADMIN", "OFFICER", "MANAGER", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
+                    .hasAnyAuthority("users:read", SUPER)
                 .requestMatchers(HttpMethod.PUT, "/api/auth/users/{userId}")
-                    .hasAnyRole("SUPER_ADMIN", "ADMIN", "OFFICER", "MANAGER", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-
-                // Unlock / lock user account
+                    .hasAnyAuthority("users:update", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/auth/users/*/unlock")
-                    .hasAnyRole("SUPER_ADMIN", "ADMIN")
-
-                // Audit logs
+                    .hasAnyAuthority("users:update", SUPER)
                 .requestMatchers(HttpMethod.GET, "/api/auth/audit-logs")
-                    .hasAnyRole("SUPER_ADMIN", "ADMIN", "AUDITOR")
+                    .hasAnyAuthority("audit:read", SUPER)
+                .requestMatchers("/api/auth/admin/users/**").hasAnyAuthority("users:update", SUPER)
+                .requestMatchers("/api/admin/users/**").hasAnyAuthority("users:update", SUPER)
+                .requestMatchers("/api/tenants/**").hasAuthority(SUPER)
 
-                // Admin user management
-                .requestMatchers("/api/auth/admin/users/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
-                .requestMatchers("/api/admin/users/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/auth/rbac/catalog", "/api/auth/rbac/me/permissions")
+                    .authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/auth/rbac/tenant/roles")
+                    .hasAnyAuthority("workflows:manage", "settings:update", "users:create", "users:read", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/auth/rbac/tenant/roles", "/api/auth/rbac/tenant/roles/**")
+                    .hasAnyAuthority("workflows:manage", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/auth/rbac/tenant/roles/**")
+                    .hasAnyAuthority("workflows:manage", SUPER)
+                .requestMatchers(HttpMethod.DELETE, "/api/auth/rbac/tenant/roles/**", "/api/auth/rbac/roles/**")
+                    .hasAnyAuthority("workflows:manage", SUPER)
 
-                // Tenant management
-                .requestMatchers("/api/tenants/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
-
-                // Settings — read is authenticated, write is ADMIN/SUPER_ADMIN
                 .requestMatchers(HttpMethod.GET, "/api/auth/settings/**").authenticated()
                 .requestMatchers(HttpMethod.PUT, "/api/auth/settings")
-                    .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                    .hasAnyAuthority("settings:update", SUPER)
                 .requestMatchers(HttpMethod.PUT, "/api/auth/settings/security")
-                    .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                    .hasAnyAuthority("settings:update", SUPER)
                 .requestMatchers(HttpMethod.PUT, "/api/auth/settings/notifications").authenticated()
 
-                // Everything else requires authentication
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

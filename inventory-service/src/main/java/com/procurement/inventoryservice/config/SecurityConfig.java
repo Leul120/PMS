@@ -23,6 +23,8 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
+    private static final String SUPER = "ROLE_SUPER_ADMIN";
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -30,21 +32,28 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                // Swagger & actuator
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/actuator/**").permitAll()
-                // OPTIONS preflight
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                // GET inventory items (list, by id, low-stock)
-                .requestMatchers(HttpMethod.GET, "/api/inventory/**").hasAnyRole("ADMIN", "OFFICER", "MANAGER", "AUDITOR", "DIRECTOR", "SUPER_ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE")
-                // POST stock adjustments
-                .requestMatchers(HttpMethod.POST, "/api/inventory/*/adjust").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                // POST create inventory item
-                .requestMatchers(HttpMethod.POST, "/api/inventory").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                // PUT update inventory item
-                .requestMatchers(HttpMethod.PUT, "/api/inventory/**").hasAnyRole("ADMIN", "OFFICER", "SUPER_ADMIN")
-                // DELETE inventory item
-                .requestMatchers(HttpMethod.DELETE, "/api/inventory/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
-                // Everything else requires authentication
+                .requestMatchers(HttpMethod.GET, "/api/inventory/**")
+                    .hasAnyAuthority("inventory:read", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/inventory/config")
+                    .hasAnyAuthority("inventory:update", "settings:update", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/inventory/attributes", "/api/inventory/reason-codes")
+                    .hasAnyAuthority("inventory:update", SUPER)
+                .requestMatchers(HttpMethod.DELETE, "/api/inventory/attributes/**", "/api/inventory/reason-codes/**")
+                    .hasAnyAuthority("inventory:update", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/inventory/adjustments/**")
+                    .hasAnyAuthority("inventory:approve", "inventory:adjust", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/inventory/adjustments/pending/*/resolve")
+                    .hasAnyAuthority("inventory:approve", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/inventory/*/adjust")
+                    .hasAnyAuthority("inventory:adjust", "inventory:approve", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/inventory/**")
+                    .hasAnyAuthority("inventory:update", "inventory:adjust", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/inventory/**")
+                    .hasAnyAuthority("inventory:update", SUPER)
+                .requestMatchers(HttpMethod.DELETE, "/api/inventory/**")
+                    .hasAnyAuthority("inventory:update", SUPER)
                 .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);

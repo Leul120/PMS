@@ -72,6 +72,20 @@ public class JwtTokenProvider {
         return parseToken(token).get("role", String.class);
     }
 
+    /**
+     * Catalog permission keys (comma-separated or JSON array claim).
+     * Empty string when absent (legacy tokens).
+     */
+    public String getPermissionsFromToken(String token) {
+        Object raw = parseToken(token).get("permissions");
+        if (raw == null) return "";
+        if (raw instanceof String s) return s;
+        if (raw instanceof java.util.Collection<?> c) {
+            return c.stream().map(Object::toString).reduce((a, b) -> a + "," + b).orElse("");
+        }
+        return raw.toString();
+    }
+
     public Long getTenantIdFromToken(String token) {
         Object tenantId = parseToken(token).get("tenantId");
         if (tenantId == null) return null;

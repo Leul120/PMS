@@ -15,7 +15,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Collections;
 
 @Slf4j
 @Component
@@ -47,11 +46,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     }
                 }
 
+                java.util.List<org.springframework.security.core.GrantedAuthority> authorities = new java.util.ArrayList<>();
+                if (role != null && !role.isBlank()) {
+                    authorities.add(new SimpleGrantedAuthority("ROLE_" + role.toUpperCase()));
+                }
+                String permissionsClaim = tokenProvider.getPermissionsFromToken(jwt);
+                if (permissionsClaim != null && !permissionsClaim.isBlank()) {
+                    for (String p : permissionsClaim.split(",")) {
+                        String key = p.trim();
+                        if (!key.isEmpty()) {
+                            authorities.add(new SimpleGrantedAuthority(key));
+                        }
+                    }
+                }
+
                 UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(
                         userId,
                         email,
-                        Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + role.toUpperCase()))
+                        authorities
                     );
 
                 SecurityContextHolder.getContext().setAuthentication(authentication);
