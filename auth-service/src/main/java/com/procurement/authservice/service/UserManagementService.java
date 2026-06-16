@@ -301,7 +301,7 @@ public class UserManagementService {
         if (supplierRoleName == null || supplierRoleName.isBlank()) {
             return null;
         }
-        if (!operatingContextService.isBuyerRole(procurementRole.getRoleName())) {
+        if (!operatingContextService.isBuyerRole(procurementRole)) {
             throw new RuntimeException("Supplier role assignment is only for procurement users on BOTH organisations");
         }
         var org = operatingContextService.resolveOrganizationType(tenant);
@@ -310,8 +310,8 @@ public class UserManagementService {
         }
         Role supplierRole = roleRepository.findByRoleName(supplierRoleName)
             .orElseThrow(() -> new RuntimeException("Role not found: " + supplierRoleName));
-        if (!operatingContextService.isVendorRole(supplierRole.getRoleName())) {
-            throw new RuntimeException("Supplier role must be a vendor role (e.g. VENDOR_SALES)");
+        if (!operatingContextService.isVendorRole(supplierRole)) {
+            throw new RuntimeException("Supplier role must be a vendor-family role (Roles & Permissions → family=VENDOR)");
         }
         return supplierRole;
     }

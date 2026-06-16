@@ -52,6 +52,7 @@ public class AuthService {
     private final SystemSettingsRepository settingsRepository;
     private final JavaMailSender mailSender;
     private final OperatingContextService operatingContextService;
+    private final RbacService rbacService;
 
     @Value("${app.frontend-url:http://localhost:3000}")
     private String frontendUrl;
@@ -60,6 +61,7 @@ public class AuthService {
     public LoginResponse login(LoginRequest request) {
         // Resolve tenant from request domain or email domain
         Tenant tenant = resolveTenantForLogin(request);
+        public ThreadLocal<> tenantThreadLocal = new ThreadLocal<>();
 
         User user = userRepository.findByEmailAndTenant(request.getEmail(), tenant)
             .orElseThrow(() -> new RuntimeException("Invalid email or password"));
@@ -130,12 +132,16 @@ public class AuthService {
     private LoginResponse issueSessionToken(User user, Tenant tenant, String operatingContext) {
         Role effectiveRole = operatingContextService.resolveEffectiveRole(user, operatingContext);
         List<String> available = operatingContextService.availableContexts(user, tenant);
+        List<String> effectivePermissions = rbacService.effectivePermissions(
+            tenant.getTenantId(), effectiveRole.getRoleName());
+        // Catalog keys go into JWT so every service can map them to Spring authorities.
+        String permissionsClaim = String.join(",", effectivePermissions);
 
         String token = jwtTokenProvider.generateToken(
             user.getUserId(),
             user.getEmail(),
             effectiveRole.getRoleName(),
-            effectiveRole.getPermissions(),
+            permissionsClaim,
             tenant.getTenantId(),
             operatingContext
         );
@@ -157,16 +163,24 @@ public class AuthService {
             .operatingContext(operatingContext)
             .availableContexts(available)
             .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
+            .permissions(effectivePermissions)
+            .roleFamily(effectiveRole.getRoleFamily() != null
+                ? effectiveRole.getRoleFamily().name()
+                : RbacService.inferFamilyFromName(effectiveRole.getRoleName()).name())
             .build();
     }
 
-    private static final java.util.Set<String> VENDOR_ROLES =
-        java.util.Set.of("VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "VENDOR_LOGISTICS");
-
     @Transactional
     public UserResponse register(RegisterRequest request) {
-        String roleName = request.getRoleName() != null ? request.getRoleName().toUpperCase() : "";
-        Tenant tenant = VENDOR_ROLES.contains(roleName)
+        String roleName = request.getRoleName() != null ? request.getRoleName().trim().toUpperCase() : "";
+        boolean vendorReg = (request.getCompanyName() != null && !request.getCompanyName().isBlank())
+            || operatingContextService.isVendorRoleName(roleName);
+
+        if (!vendorReg && (roleName.isBlank())) {
+            throw new RuntimeException("roleName is required");
+        }
+
+        Tenant tenant = vendorReg
             ? resolveOrCreateTenant(request.getTenantDomain(), request.getCompanyName())
             : resolveOrDefaultTenant(request.getTenantDomain());
 
@@ -174,10 +188,10 @@ public class AuthService {
             throw new RuntimeException("Email already registered in this tenant");
         }
 
-        // Public self-registration always becomes VENDOR_ADMIN (the company owner)
-        String effectiveRole = VENDOR_ROLES.contains(roleName) ? "VENDOR_ADMIN" : roleName;
-        Role vendorRole = roleRepository.findByRoleName(effectiveRole)
-            .orElseThrow(() -> new RuntimeException("Role not found: " + effectiveRole));
+        Role assignedRole = vendorReg
+            ? operatingContextService.resolveDefaultVendorOwnerRole()
+            : roleRepository.findByRoleName(roleName)
+                .orElseThrow(() -> new RuntimeException("Role not found: " + roleName));
 
         User user = new User();
         user.setTenant(tenant);
@@ -186,7 +200,7 @@ public class AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         user.setPhoneNumber(request.getPhoneNumber());
         user.setCompanyName(request.getCompanyName());
-        user.setRole(vendorRole);
+        user.setRole(assignedRole);
         user.setRegistrationDate(LocalDateTime.now());
         user.setAccountLocked(true); // blocked until super admin approves
         user.setApprovalStatus("PENDING_APPROVAL");
@@ -197,7 +211,8 @@ public class AuthService {
         auditLogService.logAction("REGISTER", "User", savedUser.getUserId().toString(),
             "Vendor self-registered (pending approval): " + savedUser.getEmail() + " (tenant: " + tenant.getDomain() + ")", savedUser.getUserId());
 
-        log.info("Vendor self-registered (pending approval): {} (tenant: {})", savedUser.getEmail(), tenant.getDomain());
+        log.info("Vendor self-registered (pending approval): {} (tenant: {}) as role {}",
+            savedUser.getEmail(), tenant.getDomain(), assignedRole.getRoleName());
 
         return mapToUserResponse(savedUser);
     }
@@ -519,8 +534,8 @@ public class AuthService {
         User inviter = userRepository.findById(inviterId)
             .orElseThrow(() -> new RuntimeException("Inviting user not found"));
 
-        if (!List.of("VENDOR_SALES", "VENDOR_FINANCE").contains(request.getRoleName())) {
-            throw new RuntimeException("Invalid role for team invitation. Must be VENDOR_SALES or VENDOR_FINANCE.");
+        if (!operatingContextService.isVendorRole(inviter.getRole())) {
+            throw new RuntimeException("Only supplier-company users can invite team members");
         }
 
         Tenant tenant = inviter.getTenant();
@@ -530,6 +545,10 @@ public class AuthService {
 
         Role role = roleRepository.findByRoleName(request.getRoleName())
             .orElseThrow(() -> new RuntimeException("Role not found: " + request.getRoleName()));
+        if (!operatingContextService.isVendorRole(role)) {
+            throw new RuntimeException(
+                "Invalid invite role: must be a vendor-family role (Roles & Permissions → family=VENDOR)");
+        }
 
         String tempPassword = generateTempPassword();
         User user = new User();
@@ -584,11 +603,21 @@ public class AuthService {
     }
 
     private String roleLabel(String roleName) {
-        return switch (roleName) {
-            case "VENDOR_SALES" -> "Sales Representative";
-            case "VENDOR_FINANCE" -> "Finance / Invoicing";
-            default -> roleName;
-        };
+        if (roleName == null || roleName.isBlank()) return "team member";
+        String cleaned = roleName.replace('_', ' ').trim();
+        // Drop leading "VENDOR " so emails read "Sales" not "Vendor Sales"
+        if (cleaned.toUpperCase(java.util.Locale.ROOT).startsWith("VENDOR ")) {
+            cleaned = cleaned.substring(7).trim();
+        }
+        if (cleaned.isEmpty()) return roleName;
+        String[] parts = cleaned.toLowerCase(java.util.Locale.ROOT).split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(Character.toUpperCase(p.charAt(0))).append(p.substring(1));
+        }
+        return sb.length() > 0 ? sb.toString() : roleName;
     }
 
     private void sendVendorStatusEmail(User user, boolean approved) {

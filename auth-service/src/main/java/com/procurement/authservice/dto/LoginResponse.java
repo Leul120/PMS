@@ -29,4 +29,8 @@ public class LoginResponse {
     private String operatingContext;
     private List<String> availableContexts;
     private Boolean mustChangePassword;
+    /** Effective permission keys for the session role (tenant-customizable). */
+    private List<String> permissions;
+    /** BUYER, VENDOR, or PLATFORM — from Role.roleFamily. */
+    private String roleFamily;
 }

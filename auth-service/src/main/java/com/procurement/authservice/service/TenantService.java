@@ -36,6 +36,7 @@ public class TenantService {
     private final TenantRepository tenantRepository;
     private final UserRepository userRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final RbacService rbacService;
 
     @Transactional
     public TenantResponse createTenant(TenantRequest request) {
@@ -52,6 +53,8 @@ public class TenantService {
             .build();
 
         Tenant saved = tenantRepository.save(tenant);
+        // Empty JWT permissions until configured — optionally apply catalog suggestions for known role names
+        rbacService.materializeCatalogDefaults(saved.getTenantId());
         log.info("Tenant created: {} (domain: {})", saved.getName(), saved.getDomain());
         return toResponse(saved);
     }

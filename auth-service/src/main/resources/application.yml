@@ -77,5 +77,8 @@ logging:
 
 app:
   frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  # Set false in production to skip demo users/audit; roles + SUPER_ADMIN still bootstrap
+  demo-seed:
+    enabled: ${DEMO_SEED_ENABLED:true}
   password-reset:
     token-expiry-minutes: ${PASSWORD_RESET_EXPIRY_MINUTES:60}

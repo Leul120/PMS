@@ -14,7 +14,7 @@ public class InviteRequest {
     @Email
     private String email;
 
-    /** VENDOR_SALES or VENDOR_FINANCE */
+    /** Any role with roleFamily=VENDOR (configured under Roles & Permissions). */
     @NotBlank
     private String roleName;
 

@@ -1,5 +1,6 @@
 package com.procurement.authservice.repository;
 
+import com.procurement.authservice.entity.Role;
 import com.procurement.authservice.entity.Tenant;
 import com.procurement.authservice.entity.User;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -37,4 +38,7 @@ public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificat
 
     @Query("SELECT COUNT(DISTINCT u.tenant.tenantId) FROM User u")
     long countDistinctTenants();
+
+    @Query("SELECT COUNT(u) FROM User u WHERE u.role = :role OR u.supplierRole = :role")
+    long countByRoleOrSupplierRole(@Param("role") Role role);
 }

@@ -2,34 +2,88 @@ package com.procurement.authservice.service;
 
 import com.procurement.authservice.domain.OperatingContext;
 import com.procurement.authservice.domain.OrganizationType;
+import com.procurement.authservice.domain.PermissionCatalog;
+import com.procurement.authservice.domain.RoleFamily;
 import com.procurement.authservice.entity.Role;
 import com.procurement.authservice.entity.Tenant;
 import com.procurement.authservice.entity.User;
+import com.procurement.authservice.repository.RoleRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
 public class OperatingContextService {
 
-    public static final Set<String> VENDOR_ROLE_NAMES = Set.of(
-        "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "VENDOR_LOGISTICS"
-    );
+    private final RoleRepository roleRepository;
 
-    public static final Set<String> BUYER_ROLE_NAMES = Set.of(
-        "ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "REQUESTER", "SUPER_ADMIN"
-    );
-
-    public boolean isVendorRole(String roleName) {
-        return roleName != null && VENDOR_ROLE_NAMES.contains(roleName.toUpperCase());
+    public boolean isVendorRole(Role role) {
+        if (role == null) return false;
+        if (role.getRoleFamily() != null) {
+            return role.getRoleFamily() == RoleFamily.VENDOR;
+        }
+        return isVendorRoleName(role.getRoleName());
     }
 
+    public boolean isBuyerRole(Role role) {
+        if (role == null) return false;
+        if (role.getRoleFamily() != null) {
+            return role.getRoleFamily() == RoleFamily.BUYER
+                || role.getRoleFamily() == RoleFamily.PLATFORM;
+        }
+        return isBuyerRoleName(role.getRoleName());
+    }
+
+    /** Fallback when only a role name is available (e.g. JWT claim without family). */
+    public boolean isVendorRoleName(String roleName) {
+        if (roleName == null || roleName.isBlank()) return false;
+        String r = roleName.toUpperCase(Locale.ROOT);
+        return r.equals("VENDOR") || r.startsWith("VENDOR_");
+    }
+
+    public boolean isBuyerRoleName(String roleName) {
+        if (roleName == null || roleName.isBlank()) return false;
+        String r = roleName.toUpperCase(Locale.ROOT);
+        if ("SUPER_ADMIN".equals(r)) return true;
+        return !isVendorRoleName(r);
+    }
+
+    /** @deprecated Prefer {@link #isVendorRole(Role)} */
+    public boolean isVendorRole(String roleName) {
+        return isVendorRoleName(roleName);
+    }
+
+    /** @deprecated Prefer {@link #isBuyerRole(Role)} */
     public boolean isBuyerRole(String roleName) {
-        return roleName != null && BUYER_ROLE_NAMES.contains(roleName.toUpperCase());
+        return isBuyerRoleName(roleName);
+    }
+
+    /**
+     * Default supplier-company owner role for self-registration.
+     * Prefers a VENDOR-family role with users:create (or legacy MANAGE_TEAM),
+     * else any ADMIN-named vendor role, else the first vendor-family role.
+     */
+    public Role resolveDefaultVendorOwnerRole() {
+        List<Role> vendorRoles = roleRepository.findByRoleFamilyOrderByRoleNameAsc(RoleFamily.VENDOR);
+        if (vendorRoles.isEmpty()) {
+            return roleRepository.findByRoleName("VENDOR_ADMIN")
+                .orElseThrow(() -> new RuntimeException(
+                    "No vendor-family role configured. Create one under Roles & Permissions (family=VENDOR)."));
+        }
+        for (Role r : vendorRoles) {
+            List<String> defaults = PermissionCatalog.defaultForRole(r.getRoleName());
+            if (defaults.contains("users:create")) return r;
+            String legacy = r.getPermissions() != null ? r.getPermissions() : "";
+            if (legacy.contains("MANAGE_TEAM") || legacy.contains("users:create")) return r;
+        }
+        return vendorRoles.stream()
+            .filter(r -> r.getRoleName() != null && r.getRoleName().toUpperCase(Locale.ROOT).contains("ADMIN"))
+            .findFirst()
+            .orElse(vendorRoles.get(0));
     }
 
     public OrganizationType resolveOrganizationType(Tenant tenant) {
@@ -44,14 +98,12 @@ public class OperatingContextService {
         if (org == OrganizationType.SUPPLIER) {
             return false;
         }
-        String primary = user.getRole().getRoleName();
-        return isBuyerRole(primary);
+        return isBuyerRole(user.getRole());
     }
 
     public boolean canUseSales(User user, Tenant tenant) {
         OrganizationType org = resolveOrganizationType(tenant);
-        String primary = user.getRole().getRoleName();
-        if (isVendorRole(primary)) {
+        if (isVendorRole(user.getRole())) {
             return true;
         }
         if (user.getSupplierRole() != null) {
@@ -77,7 +129,7 @@ public class OperatingContextService {
             throw new IllegalStateException("User has no operating context for this organisation");
         }
         if (available.contains(OperatingContext.PROCUREMENT.name())
-            && isBuyerRole(user.getRole().getRoleName())) {
+            && isBuyerRole(user.getRole())) {
             return OperatingContext.PROCUREMENT.name();
         }
         return available.get(0);
@@ -103,12 +155,12 @@ public class OperatingContextService {
             if (user.getSupplierRole() != null) {
                 return user.getSupplierRole();
             }
-            if (isVendorRole(user.getRole().getRoleName())) {
+            if (isVendorRole(user.getRole())) {
                 return user.getRole();
             }
             throw new IllegalStateException("No supplier role assigned for Sales context");
         }
-        if (isBuyerRole(user.getRole().getRoleName())) {
+        if (isBuyerRole(user.getRole())) {
             return user.getRole();
         }
         throw new IllegalStateException("No procurement role for Procurement context");

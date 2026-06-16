@@ -20,7 +20,10 @@ public class RegisterRequest {
 
     private String phoneNumber;
 
-    @NotBlank
+    /**
+     * Optional for vendor self-registration (when companyName is set the backend
+     * assigns the default vendor-owner role by roleFamily). Required for other flows.
+     */
     private String roleName;
 
     /** Optional tenant domain; defaults to the default tenant if omitted. */

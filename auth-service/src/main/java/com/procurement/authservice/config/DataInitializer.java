@@ -1,6 +1,7 @@
 package com.procurement.authservice.config;
 
 import com.procurement.authservice.domain.OrganizationType;
+import com.procurement.authservice.domain.RoleFamily;
 import com.procurement.authservice.entity.AuditLog;
 import com.procurement.authservice.entity.Role;
 import com.procurement.authservice.entity.SystemSettings;
@@ -11,8 +12,10 @@ import com.procurement.authservice.repository.RoleRepository;
 import com.procurement.authservice.repository.SystemSettingsRepository;
 import com.procurement.authservice.repository.TenantRepository;
 import com.procurement.authservice.repository.UserRepository;
+import com.procurement.authservice.service.RbacService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -33,6 +36,11 @@ public class DataInitializer implements CommandLineRunner {
     private final PasswordEncoder passwordEncoder;
     private final AuditLogRepository auditLogRepository;
     private final SystemSettingsRepository systemSettingsRepository;
+    private final RbacService rbacService;
+
+    /** When false, only minimal platform bootstrap (tenants + SUPER_ADMIN). No demo users/roles catalog. */
+    @Value("${app.demo-seed.enabled:true}")
+    private boolean demoSeedEnabled;
 
     @Override
     public void run(String... args) {
@@ -40,10 +48,17 @@ public class DataInitializer implements CommandLineRunner {
         Tenant defaultTenant = initDefaultTenant();
         Tenant systemTenant  = initSystemTenant();
         initRoles();
+        // Materialize catalog suggestions into tenant_role_permission once (empty rows → no JWT perms otherwise)
+        rbacService.materializeCatalogDefaults(defaultTenant.getTenantId());
         initUsers(defaultTenant, systemTenant);
-        initSystemSettings();
-        initAuditLogs(defaultTenant.getTenantId());
-        initDualHatDemoUsers(defaultTenant);
+        if (demoSeedEnabled) {
+            initSystemSettings();
+            initAuditLogs(defaultTenant.getTenantId());
+            initDualHatDemoUsers(defaultTenant);
+        } else {
+            initSystemSettings();
+            log.info("Demo seed disabled (app.demo-seed.enabled=false) — skipped demo users/audit");
+        }
     }
 
     // ─── Tenants ──────────────────────────────────────────────────────────────
@@ -112,25 +127,26 @@ public class DataInitializer implements CommandLineRunner {
     // ─── Roles ────────────────────────────────────────────────────────────────
 
     private void initRoles() {
-        upsertRole(1L, "ADMIN",         "MANAGE_USERS,VIEW_AUDIT,MANAGE_ROLES,MANAGE_RFQ,MANAGE_VENDOR,VIEW_REPORTS,APPROVE_PO,VIEW_COMPLIANCE,MANAGE_INVENTORY,MANAGE_SETTINGS");
-        upsertRole(2L, "OFFICER",       "MANAGE_RFQ,MANAGE_VENDOR,VIEW_REPORTS,EVALUATE_BID,CREATE_PO,VALIDATE_INVOICE,MANAGE_DELIVERY,MANAGE_INVENTORY,VIEW_USERS");
-        upsertRole(3L, "MANAGER",       "APPROVE_PO,CREATE_PO,VIEW_REPORTS,VIEW_VENDOR,VIEW_RFQ,VIEW_INVOICE,VIEW_DELIVERY,VIEW_INVENTORY,VIEW_USERS");
-        upsertRole(4L, "VENDOR_ADMIN",  "SUBMIT_BID,VIEW_RFQ,SUBMIT_INVOICE,RECORD_DELIVERY,VIEW_OWN_DATA,MANAGE_TEAM,MANAGE_COMPANY");
-        upsertRole(5L, "AUDITOR",       "VIEW_AUDIT,VIEW_REPORTS,VIEW_COMPLIANCE,READ_ALL,VIEW_USERS");
-        upsertRole(6L, "DIRECTOR",      "APPROVE_PO,VIEW_REPORTS,VIEW_VENDOR,VIEW_RFQ,VIEW_INVOICE,VIEW_DELIVERY,VIEW_INVENTORY,VIEW_USERS,MANAGE_SETTINGS");
-        upsertRole(7L, "SUPER_ADMIN",   "MANAGE_USERS,VIEW_AUDIT,MANAGE_ROLES,MANAGE_RFQ,MANAGE_VENDOR,VIEW_REPORTS,APPROVE_PO,VIEW_COMPLIANCE,MANAGE_INVENTORY,MANAGE_SETTINGS,MANAGE_TENANTS,READ_ALL,CREATE_PO,VALIDATE_INVOICE,MANAGE_DELIVERY,VIEW_USERS,SUPER_ADMIN");
-        upsertRole(8L, "VENDOR_SALES",  "SUBMIT_BID,VIEW_RFQ,VIEW_OWN_DATA");
-        upsertRole(9L, "VENDOR_FINANCE","SUBMIT_INVOICE,RECORD_DELIVERY,VIEW_OWN_DATA");
-        upsertRole(10L, "REQUESTER",     "CREATE_REQUISITION,VIEW_OWN_DATA");
-        upsertRole(11L, "VENDOR_LOGISTICS", "RECORD_DELIVERY,VIEW_RFQ,VIEW_OWN_DATA");
+        upsertRole(1L, "ADMIN",         "MANAGE_USERS,VIEW_AUDIT,MANAGE_ROLES,MANAGE_RFQ,MANAGE_VENDOR,VIEW_REPORTS,APPROVE_PO,VIEW_COMPLIANCE,MANAGE_INVENTORY,MANAGE_SETTINGS", RoleFamily.BUYER);
+        upsertRole(2L, "OFFICER",       "MANAGE_RFQ,MANAGE_VENDOR,VIEW_REPORTS,EVALUATE_BID,CREATE_PO,VALIDATE_INVOICE,MANAGE_DELIVERY,MANAGE_INVENTORY,VIEW_USERS", RoleFamily.BUYER);
+        upsertRole(3L, "MANAGER",       "APPROVE_PO,CREATE_PO,VIEW_REPORTS,VIEW_VENDOR,VIEW_RFQ,VIEW_INVOICE,VIEW_DELIVERY,VIEW_INVENTORY,VIEW_USERS", RoleFamily.BUYER);
+        upsertRole(4L, "VENDOR_ADMIN",  "SUBMIT_BID,VIEW_RFQ,SUBMIT_INVOICE,RECORD_DELIVERY,VIEW_OWN_DATA,MANAGE_TEAM,MANAGE_COMPANY", RoleFamily.VENDOR);
+        upsertRole(5L, "AUDITOR",       "VIEW_AUDIT,VIEW_REPORTS,VIEW_COMPLIANCE,READ_ALL,VIEW_USERS", RoleFamily.BUYER);
+        upsertRole(6L, "DIRECTOR",      "APPROVE_PO,VIEW_REPORTS,VIEW_VENDOR,VIEW_RFQ,VIEW_INVOICE,VIEW_DELIVERY,VIEW_INVENTORY,VIEW_USERS,MANAGE_SETTINGS", RoleFamily.BUYER);
+        upsertRole(7L, "SUPER_ADMIN",   "MANAGE_USERS,VIEW_AUDIT,MANAGE_ROLES,MANAGE_RFQ,MANAGE_VENDOR,VIEW_REPORTS,APPROVE_PO,VIEW_COMPLIANCE,MANAGE_INVENTORY,MANAGE_SETTINGS,MANAGE_TENANTS,READ_ALL,CREATE_PO,VALIDATE_INVOICE,MANAGE_DELIVERY,VIEW_USERS,SUPER_ADMIN", RoleFamily.PLATFORM);
+        upsertRole(8L, "VENDOR_SALES",  "SUBMIT_BID,VIEW_RFQ,VIEW_OWN_DATA", RoleFamily.VENDOR);
+        upsertRole(9L, "VENDOR_FINANCE","SUBMIT_INVOICE,RECORD_DELIVERY,VIEW_OWN_DATA", RoleFamily.VENDOR);
+        upsertRole(10L, "REQUESTER",     "CREATE_REQUISITION,VIEW_OWN_DATA", RoleFamily.BUYER);
+        upsertRole(11L, "VENDOR_LOGISTICS", "RECORD_DELIVERY,VIEW_RFQ,VIEW_OWN_DATA", RoleFamily.VENDOR);
         log.info("Roles initialized");
     }
 
-    private void upsertRole(Long id, String name, String permissions) {
+    private void upsertRole(Long id, String name, String permissions, RoleFamily family) {
         Role role = roleRepository.findById(id).orElse(new Role());
         role.setRoleId(id);
         role.setRoleName(name);
         role.setPermissions(permissions);
+        role.setRoleFamily(family);
         roleRepository.save(role);
     }
 
@@ -148,6 +164,11 @@ public class DataInitializer implements CommandLineRunner {
 
         // Super admin always ensured — checked by email, not by count
         createUserIfAbsent("Super Administrator",  "superadmin@system.local",  "+1-555-0001", "SuperAdmin@123", superAdminRole, LocalDateTime.now().minusDays(100), systemTenant);
+
+        if (!demoSeedEnabled) {
+            log.info("Demo users skipped (app.demo-seed.enabled=false)");
+            return;
+        }
 
         // Default tenant demo users — only seeded on a fresh database
         if (userRepository.countByTenant(defaultTenant) == 0) {

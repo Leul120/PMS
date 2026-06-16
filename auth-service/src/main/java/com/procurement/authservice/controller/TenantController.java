@@ -20,50 +20,50 @@ public class TenantController {
     private final TenantService tenantService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN')")
     public ResponseEntity<TenantResponse> createTenant(@Valid @RequestBody TenantRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(tenantService.createTenant(request));
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN')")
     public ResponseEntity<List<TenantResponse>> getAllTenants() {
         return ResponseEntity.ok(tenantService.getAllTenants());
     }
 
     @GetMapping("/{tenantId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN')")
     public ResponseEntity<TenantResponse> getTenant(@PathVariable Long tenantId) {
         return ResponseEntity.ok(tenantService.getTenant(tenantId));
     }
 
     @GetMapping("/domain/{domain}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN')")
     public ResponseEntity<TenantResponse> getTenantByDomain(@PathVariable String domain) {
         return ResponseEntity.ok(tenantService.getTenantByDomain(domain));
     }
 
     @PutMapping("/{tenantId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN')")
     public ResponseEntity<TenantResponse> updateTenant(@PathVariable Long tenantId,
                                                         @Valid @RequestBody TenantRequest request) {
         return ResponseEntity.ok(tenantService.updateTenant(tenantId, request));
     }
 
     @PostMapping("/{tenantId}/suspend")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN')")
     public ResponseEntity<TenantResponse> suspendTenant(@PathVariable Long tenantId) {
         return ResponseEntity.ok(tenantService.suspendTenant(tenantId));
     }
 
     @PostMapping("/{tenantId}/activate")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN')")
     public ResponseEntity<TenantResponse> activateTenant(@PathVariable Long tenantId) {
         return ResponseEntity.ok(tenantService.activateTenant(tenantId));
     }
 
     @DeleteMapping("/{tenantId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_SUPER_ADMIN')")
     public ResponseEntity<Void> deleteTenant(@PathVariable Long tenantId) {
         tenantService.deleteTenant(tenantId);
         return ResponseEntity.noContent().build();

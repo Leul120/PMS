@@ -6,10 +6,12 @@ import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServic
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.retry.annotation.EnableRetry;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @EnableAspectJAutoProxy
 @EnableRetry
+@EnableMethodSecurity
 @EnableJpaRepositories(basePackages = "com.procurement.authservice.repository")
 public class AuthServiceApplication {
     public static void main(String[] args) {
