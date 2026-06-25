@@ -27,16 +27,24 @@ public class RequisitionItem {
     @ManyToOne
     @JoinColumn(name = "requisitionId")
     private PurchaseRequisition requisition;
-    
+
+    private String itemCode;
+
     private String itemName;
     
     private String description;
     
     private Integer quantity;
+
+    /** Quantity already allocated to RFQs/RFIs via split sourcing. */
+    private Integer allocatedQuantity = 0;
     
     private String unit;
     
     private BigDecimal estimatedUnitPrice;
     
     private String category; // IT, Construction, Stationery, etc.
+
+    /** Optional link to inventory item master. */
+    private Long inventoryItemId;
 }

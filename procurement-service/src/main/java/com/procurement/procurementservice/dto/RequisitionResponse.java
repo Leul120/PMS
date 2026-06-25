@@ -22,8 +22,15 @@ public class RequisitionResponse {
     private BigDecimal estimatedBudget;
     private String status;
     private Integer currentApprovalLevel;
+    private String costCenter;
+    private String glAccount;
+    private String currency;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private List<RequisitionItemResponse> items;
     private List<ApprovalHistoryResponse> approvalHistory;
+    /** Role required at current approval level (dynamic workflow). */
+    private String requiredApproverRole;
+    private Integer requiredMaxApprovalLevel;
+    private WorkflowContextDto workflowContext;
 }

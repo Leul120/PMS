@@ -10,6 +10,13 @@ import java.util.List;
 public interface ApprovalHistoryRepository extends JpaRepository<ApprovalHistory, Long> {
     List<ApprovalHistory> findByRequisitionRequisitionId(Long requisitionId);
 
+    List<ApprovalHistory> findByRequisitionRequisitionIdOrderByApprovedAtAsc(Long requisitionId);
+
     boolean existsByRequisitionRequisitionIdAndApproverIdAndApprovalLevel(
             Long requisitionId, Long approverId, Integer approvalLevel);
+
+    List<ApprovalHistory> findByPurchaseOrderPoIdOrderByApprovedAtAsc(Long poId);
+
+    boolean existsByPurchaseOrderPoIdAndApproverIdAndApprovalLevel(
+            Long poId, Long approverId, Integer approvalLevel);
 }

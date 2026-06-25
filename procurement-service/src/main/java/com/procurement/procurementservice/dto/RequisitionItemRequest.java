@@ -9,6 +9,8 @@ import java.math.BigDecimal;
 
 @Data
 public class RequisitionItemRequest {
+    private String itemCode;
+
     @NotBlank
     private String itemName;
     
@@ -25,4 +27,6 @@ public class RequisitionItemRequest {
     private BigDecimal estimatedUnitPrice;
     
     private String category;
+
+    private Long inventoryItemId;
 }

@@ -23,4 +23,36 @@ public class KafkaConfig {
             .replicas(1)
             .build();
     }
+
+    @Bean
+    public NewTopic approvalReminderTopic() {
+        return TopicBuilder.name("approval.reminder")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
+
+    @Bean
+    public NewTopic approvalEscalatedTopic() {
+        return TopicBuilder.name("approval.escalated")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
+
+    @Bean
+    public NewTopic spendCommittedTopic() {
+        return TopicBuilder.name("spend.committed")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
+
+    @Bean
+    public NewTopic poReceiptUpdatedTopic() {
+        return TopicBuilder.name("po.receipt-updated")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
 }

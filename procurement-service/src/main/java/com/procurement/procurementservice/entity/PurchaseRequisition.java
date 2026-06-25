@@ -42,11 +42,18 @@ public class PurchaseRequisition {
 
     private Integer currentApprovalLevel;
 
+    private String costCenter;
+
+    private String glAccount;
+
+    @Column(length = 8)
+    private String currency = "USD";
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
 
-    @OneToMany(mappedBy = "requisition", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "requisition", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     private List<RequisitionItem> items;
 
     @OneToMany(mappedBy = "requisition", cascade = CascadeType.ALL, fetch = FetchType.LAZY)

@@ -10,6 +10,9 @@ import org.hibernate.annotations.ParamDef;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "PurchaseOrder", indexes = {
@@ -38,6 +41,9 @@ public class PurchaseOrder {
 
     private Long bidId;
 
+    /** When set, PO was released against a commercial contract (not RFQ-sourced). */
+    private Long contractId;
+
     private Long vendorId;
 
     private BigDecimal totalAmount;
@@ -54,8 +60,28 @@ public class PurchaseOrder {
 
     private LocalDate approvalDate;
 
+    /** Current step in a SEQUENTIAL approval workflow (1-based). Unused for TIER mode. */
+    private Integer currentApprovalLevel = 1;
+
+    /** When the PO entered Pending Approval (SLA clock). */
+    private LocalDateTime pendingSince;
+
     private Long createdBy;
+
+    private String costCenter;
+
+    private String glAccount;
+
+    @Column(length = 8)
+    private String currency = "USD";
+
+    private LocalDate acknowledgedAt;
+
+    private Long acknowledgedBy;
 
     @Version
     private Long version;
+
+    @OneToMany(mappedBy = "po", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<PurchaseOrderLine> lines = new ArrayList<>();
 }

@@ -33,7 +33,7 @@ public class DistributedLockAspect {
     }
 
     private String parseKey(ProceedingJoinPoint p, String key) {
-        if (!key.contains("#{")) return key;
+        if (!key.contains("#")) return key;
         StandardEvaluationContext ctx = new StandardEvaluationContext();
         MethodSignature sig = (MethodSignature) p.getSignature();
         String[] names = discoverer.getParameterNames(sig.getMethod());

@@ -18,7 +18,13 @@ public class RequisitionRequest {
     
     @NotNull
     private BigDecimal estimatedBudget;
-    
+
+    private String costCenter;
+
+    private String glAccount;
+
+    private String currency;
+
     @NotEmpty
     @Valid
     private List<RequisitionItemRequest> items;

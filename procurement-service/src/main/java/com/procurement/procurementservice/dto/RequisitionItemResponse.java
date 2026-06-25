@@ -13,10 +13,14 @@ import java.math.BigDecimal;
 @AllArgsConstructor
 public class RequisitionItemResponse {
     private Long itemId;
+    private String itemCode;
     private String itemName;
     private String description;
     private Integer quantity;
+    private Integer allocatedQuantity;
+    private Integer remainingQuantity;
     private String unit;
     private BigDecimal estimatedUnitPrice;
     private String category;
+    private Long inventoryItemId;
 }

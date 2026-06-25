@@ -38,6 +38,15 @@ spring:
       properties:
         enable.idempotence: true
         max.in.flight.requests.per.connection: 1
+    consumer:
+      group-id: procurement-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "com.procurement.*,java.util.*"
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: java.util.HashMap
     listener:
       missing-topics-fatal: false
   data:
@@ -54,17 +63,10 @@ spring:
         mode: service
 
 services:
-  auth:
-    url: ${AUTH_SERVICE_URL:http://localhost:8081}
   rfq:
     url: ${RFQ_SERVICE_URL:http://localhost:8083}
   vendor:
     url: ${VENDOR_SERVICE_URL:http://localhost:8082}
-
-approval:
-  threshold:
-    manager: 10000
-    director: 50000
 
 resilience4j:
   circuitbreaker:
@@ -75,8 +77,6 @@ resilience4j:
         waitDurationInOpenState: 10s
         permittedNumberOfCallsInHalfOpenState: 3
     instances:
-      authService:
-        baseConfig: default
       rfqService:
         baseConfig: default
       vendorService:

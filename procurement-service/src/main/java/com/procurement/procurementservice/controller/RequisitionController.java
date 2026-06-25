@@ -5,8 +5,11 @@ import com.procurement.procurementservice.service.RequisitionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -50,6 +53,23 @@ public class RequisitionController {
         return ResponseEntity.ok(requisitionService.getRequisitionsByStatus(status));
     }
 
+    @PutMapping("/{requisitionId}")
+    public ResponseEntity<RequisitionResponse> updateRequisition(
+            @PathVariable Long requisitionId,
+            @Valid @RequestBody RequisitionRequest request) {
+        return ResponseEntity.ok(requisitionService.updateRequisition(
+            requisitionId, request, currentUserId()));
+    }
+
+    @PostMapping("/{requisitionId}/cancel")
+    public ResponseEntity<RequisitionResponse> cancelRequisition(
+            @PathVariable Long requisitionId,
+            @RequestBody(required = false) RejectRequest request) {
+        return ResponseEntity.ok(requisitionService.cancelRequisition(
+            requisitionId, currentUserId(),
+            request != null ? request.getComments() : null));
+    }
+
     @PostMapping("/{requisitionId}/submit")
     public ResponseEntity<RequisitionResponse> submitRequisition(@PathVariable Long requisitionId) {
         return ResponseEntity.ok(requisitionService.submitRequisition(requisitionId, currentUserId()));
@@ -60,10 +80,22 @@ public class RequisitionController {
             @PathVariable Long requisitionId,
             @Valid @RequestBody ApprovalRequest request) {
         String userRole = SecurityContextHolder.getContext().getAuthentication()
-            .getAuthorities().stream().findFirst()
-            .map(a -> a.getAuthority().replace("ROLE_", ""))
-            .orElse("MANAGER");
+            .getAuthorities().stream()
+            .map(GrantedAuthority::getAuthority)
+            .filter(a -> a != null && a.startsWith("ROLE_"))
+            .map(a -> a.substring("ROLE_".length()))
+            .findFirst()
+            .orElseThrow(() -> new ResponseStatusException(
+                HttpStatus.FORBIDDEN, "No role on authentication token"));
         return ResponseEntity.ok(requisitionService.approveRequisition(requisitionId, request, currentUserId(), userRole));
+    }
+
+    @PostMapping("/{requisitionId}/split")
+    public ResponseEntity<RequisitionSplitResponse> splitRequisition(
+            @PathVariable Long requisitionId,
+            @Valid @RequestBody RequisitionSplitRequest request) {
+        return ResponseEntity.ok(requisitionService.splitRequisition(
+            requisitionId, request, currentUserId()));
     }
 
     private Long currentUserId() {

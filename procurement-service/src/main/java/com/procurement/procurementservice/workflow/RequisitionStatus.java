@@ -8,12 +8,17 @@ public final class RequisitionStatus {
     public static final String PENDING_APPROVAL = "PENDING_APPROVAL";
     public static final String APPROVED = "APPROVED";
     public static final String REJECTED = "REJECTED";
+    public static final String CANCELLED = "CANCELLED";
+    /** Approved and consumed by a purchase order. */
+    public static final String CONVERTED_TO_PO = "CONVERTED_TO_PO";
 
     private static final Map<String, Set<String>> TRANSITIONS = Map.of(
-        DRAFT, Set.of(PENDING_APPROVAL),
-        PENDING_APPROVAL, Set.of(APPROVED, REJECTED),
-        APPROVED, Set.of(),
-        REJECTED, Set.of(DRAFT)
+        DRAFT, Set.of(PENDING_APPROVAL, CANCELLED),
+        PENDING_APPROVAL, Set.of(APPROVED, REJECTED, CANCELLED),
+        APPROVED, Set.of(CONVERTED_TO_PO, CANCELLED),
+        REJECTED, Set.of(DRAFT),
+        CANCELLED, Set.of(),
+        CONVERTED_TO_PO, Set.of()
     );
 
     private RequisitionStatus() {}

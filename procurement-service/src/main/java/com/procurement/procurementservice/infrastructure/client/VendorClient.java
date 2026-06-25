@@ -81,6 +81,22 @@ public class VendorClient {
         return fallback;
     }
 
+    @CircuitBreaker(name = "vendorService", fallbackMethod = "getVendorByUserIdFallback")
+    @Retry(name = "vendorService")
+    public Map<String, Object> getVendorByUserId(Long userId) {
+        return vendorWebClient.get()
+                .uri("/api/vendors/user/{userId}", userId)
+                .retrieve()
+                .bodyToMono(new ParameterizedTypeReference<Map<String, Object>>() {})
+                .doOnError(e -> log.error("Error fetching vendor for userId {}: {}", userId, e.getMessage()))
+                .block();
+    }
+
+    public Map<String, Object> getVendorByUserIdFallback(Long userId, Throwable t) {
+        log.warn("Vendor by userId fallback for userId {}: {}", userId, t.getMessage());
+        return null;
+    }
+
     // Fallback
     public Map<String, Object> getVendorByIdFallback(Long vendorId, Throwable t) {
         log.warn("Vendor service fallback for id {}: {}", vendorId, t.getMessage());
