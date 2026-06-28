@@ -3,6 +3,7 @@ package com.procurement.deliveryinvoiceservice.event;
 import lombok.Builder;
 import lombok.Data;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -19,4 +20,5 @@ public class DeliveryCompletedEvent {
     private String qualityRating;
     private String qualityIssueTypes;
     private LocalDateTime completedAt;
+    private List<DeliveryLineEvent> lines;
 }

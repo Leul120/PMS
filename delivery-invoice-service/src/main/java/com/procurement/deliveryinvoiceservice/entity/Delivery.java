@@ -7,6 +7,8 @@ import org.hibernate.annotations.FilterDef;
 import org.hibernate.annotations.ParamDef;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "delivery", indexes = {
@@ -42,4 +44,7 @@ public class Delivery {
     private String qualityIssueTypes;
     /** Optional PO line qty for short-ship scoring */
     private Integer quantityOrdered;
+
+    @OneToMany(mappedBy = "delivery", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<DeliveryLine> lines = new ArrayList<>();
 }

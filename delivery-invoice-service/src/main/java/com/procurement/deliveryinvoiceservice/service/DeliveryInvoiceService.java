@@ -2,10 +2,12 @@ package com.procurement.deliveryinvoiceservice.service;
 
 import com.procurement.deliveryinvoiceservice.dto.*;
 import com.procurement.deliveryinvoiceservice.entity.Delivery;
+import com.procurement.deliveryinvoiceservice.entity.DeliveryLine;
 import com.procurement.deliveryinvoiceservice.entity.Dispute;
 import com.procurement.deliveryinvoiceservice.entity.Invoice;
 import com.procurement.deliveryinvoiceservice.entity.ThreeWayMatch;
 import com.procurement.deliveryinvoiceservice.event.DeliveryCompletedEvent;
+import com.procurement.deliveryinvoiceservice.event.DeliveryLineEvent;
 import com.procurement.deliveryinvoiceservice.event.InvoiceDiscrepancyEvent;
 import com.procurement.deliveryinvoiceservice.event.InvoicePaidEvent;
 import com.procurement.deliveryinvoiceservice.infrastructure.client.ProcurementClient;
@@ -23,7 +25,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +32,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -44,8 +46,9 @@ public class DeliveryInvoiceService {
     private final InvoiceRepository invoiceRepository;
     private final ThreeWayMatchRepository threeWayMatchRepository;
     private final DisputeRepository disputeRepository;
-    private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final OutboxService outboxService;
     private final ProcurementClient procurementClient;
+    private final MatchToleranceService matchToleranceService;
     
     @Transactional
     public Delivery createDelivery(DeliveryRequest request) {
@@ -80,8 +83,32 @@ public class DeliveryInvoiceService {
         delivery.setDelayDays(delayDays);
 
         Delivery savedDelivery = deliveryRepository.save(delivery);
+
+        if (request.getLines() != null && !request.getLines().isEmpty()) {
+            savedDelivery.setLines(buildDeliveryLines(request.getLines(), savedDelivery, tenantId));
+            savedDelivery = deliveryRepository.save(savedDelivery);
+        }
+
         syncPoOnDelivery(savedDelivery, vendorId, delayDays, expectedDays);
         return savedDelivery;
+    }
+
+    private List<DeliveryLine> buildDeliveryLines(List<DeliveryLineRequest> lineRequests, Delivery delivery, Long tenantId) {
+        List<DeliveryLine> lines = new ArrayList<>();
+        for (DeliveryLineRequest lineReq : lineRequests) {
+            DeliveryLine line = new DeliveryLine();
+            line.setTenantId(tenantId);
+            line.setDelivery(delivery);
+            line.setItemCode(lineReq.getItemCode());
+            line.setItemName(lineReq.getItemName());
+            line.setQuantityOrdered(lineReq.getQuantityOrdered());
+            line.setQuantityDelivered(lineReq.getQuantityDelivered());
+            line.setUnit(lineReq.getUnit());
+            line.setLotNumber(lineReq.getLotNumber());
+            line.setLocationId(lineReq.getLocationId());
+            lines.add(line);
+        }
+        return lines;
     }
 
     private static String normaliseQualityRating(String rating) {
@@ -109,11 +136,24 @@ public class DeliveryInvoiceService {
         Long tenantId = delivery.getTenantId();
 
         try {
-            procurementClient.updatePOStatus(poId, "Delivered");
-            log.info("PO {} status set to Delivered after delivery {} completion", poId, deliveryId);
+            // Receipt progress + status (Partially Received / Delivered) is applied
+            // by procurement-service via delivery.completed Kafka — avoid hardcoding Delivered here.
+            log.info("Delivery {} completed for PO {}; receipt sync via Kafka", deliveryId, poId);
         } catch (Exception ex) {
-            log.warn("Could not update PO {} status after delivery completion: {}", poId, ex.getMessage());
+            log.warn("Could not log delivery sync for PO {}: {}", poId, ex.getMessage());
         }
+
+        List<DeliveryLineEvent> lineEvents = delivery.getLines() != null ? delivery.getLines().stream()
+            .map(line -> DeliveryLineEvent.builder()
+                .itemCode(line.getItemCode())
+                .itemName(line.getItemName())
+                .quantityOrdered(line.getQuantityOrdered())
+                .quantityDelivered(line.getQuantityDelivered())
+                .unit(line.getUnit())
+                .lotNumber(line.getLotNumber())
+                .locationId(line.getLocationId())
+                .build())
+            .collect(Collectors.toList()) : List.of();
 
         DeliveryCompletedEvent event = DeliveryCompletedEvent.builder()
             .tenantId(tenantId)
@@ -128,13 +168,11 @@ public class DeliveryInvoiceService {
             .qualityRating(delivery.getQualityRating())
             .qualityIssueTypes(delivery.getQualityIssueTypes())
             .completedAt(LocalDateTime.now())
+            .lines(lineEvents)
             .build();
 
-        kafkaTemplate.send("delivery.completed", event)
-            .whenComplete((result, ex) -> {
-                if (ex != null) log.error("Failed to publish event to delivery.completed: {}", ex.getMessage());
-            });
-        log.info("Delivery completed: {} for PO: {}", deliveryId, poId);
+        outboxService.enqueue("delivery.completed", String.valueOf(deliveryId), event);
+        log.info("Delivery completed event enqueued: {} for PO: {}", deliveryId, poId);
     }
     
     @Transactional(readOnly = true)
@@ -234,11 +272,8 @@ public class DeliveryInvoiceService {
                 .detectedAt(LocalDateTime.now())
                 .build();
             
-            kafkaTemplate.send("invoice.discrepancy", event)
-                .whenComplete((result, ex) -> {
-                    if (ex != null) log.error("Failed to publish event to invoice.discrepancy: {}", ex.getMessage());
-                });
-            log.info("Invoice discrepancy detected: {}", invoiceId);
+            outboxService.enqueue("invoice.discrepancy", String.valueOf(invoiceId), event);
+            log.info("Invoice discrepancy event enqueued: {}", invoiceId);
             
             return disputedInvoice;
         } else {
@@ -269,10 +304,7 @@ public class DeliveryInvoiceService {
             .detectedAt(LocalDateTime.now())
             .build();
         
-        kafkaTemplate.send("invoice.discrepancy", event)
-            .whenComplete((result, ex) -> {
-                if (ex != null) log.error("Failed to publish event to invoice.discrepancy: {}", ex.getMessage());
-            });
+        outboxService.enqueue("invoice.discrepancy", String.valueOf(invoiceId), event);
         log.info("Invoice disputed: {} - Reason: {}", invoiceId, reason);
         
         return disputedInvoice;
@@ -370,25 +402,38 @@ public class DeliveryInvoiceService {
             .orElseThrow(() -> new RuntimeException("Delivery not found"));
         Invoice invoice = invoiceRepository.findById(invoiceId)
             .orElseThrow(() -> new RuntimeException("Invoice not found"));
-        
-        // Perform 3-way matching
-        boolean quantityMatch = poQuantity.equals(delivery.getQuantityDelivered());
-        boolean priceMatch = poAmount.compareTo(invoice.getInvoiceAmount()) == 0;
-        
-        String status = (quantityMatch && priceMatch) ? "MATCHED" : "MISMATCH";
-        String mismatchReason = "";
-        if (!quantityMatch) {
-            mismatchReason += "Quantity mismatch: PO " + poQuantity + " vs Delivery " + delivery.getQuantityDelivered() + ". ";
-        }
-        if (!priceMatch) {
-            mismatchReason += "Price mismatch: PO " + poAmount + " vs Invoice " + invoice.getInvoiceAmount();
-        }
-        
-        ThreeWayMatch match = new ThreeWayMatch();
+
         Long tenantId = TenantContext.getCurrentTenant();
         if (tenantId == null) {
             throw new IllegalStateException("Tenant context is required. Ensure request is authenticated.");
         }
+        var tol = matchToleranceService.getEffective(tenantId);
+        BigDecimal qtyTol = tol.getQuantityTolerancePercent();
+        BigDecimal priceTol = tol.getPriceTolerancePercent() != null
+            ? tol.getPriceTolerancePercent()
+            : tol.getAmountTolerancePercent();
+
+        boolean quantityMatch = MatchToleranceService.withinTolerance(
+            BigDecimal.valueOf(poQuantity),
+            BigDecimal.valueOf(delivery.getQuantityDelivered() != null ? delivery.getQuantityDelivered() : 0),
+            qtyTol);
+        boolean priceMatch = MatchToleranceService.withinTolerance(
+            poAmount, invoice.getInvoiceAmount(), priceTol);
+        
+        String status = (quantityMatch && priceMatch) ? "MATCHED" : "MISMATCH";
+        String mismatchReason = "";
+        if (!quantityMatch) {
+            mismatchReason += "Quantity mismatch: PO " + poQuantity + " vs Delivery "
+                + delivery.getQuantityDelivered()
+                + " (tolerance " + qtyTol + "%). ";
+        }
+        if (!priceMatch) {
+            mismatchReason += "Price mismatch: PO " + poAmount + " vs Invoice "
+                + invoice.getInvoiceAmount()
+                + " (tolerance " + priceTol + "%)";
+        }
+        
+        ThreeWayMatch match = new ThreeWayMatch();
         match.setTenantId(tenantId);
         match.setPoId(poId);
         match.setDeliveryId(deliveryId);
@@ -428,10 +473,7 @@ public class DeliveryInvoiceService {
                 .discrepancyReason(invoice.getDiscrepancyReason())
                 .detectedAt(LocalDateTime.now())
                 .build();
-            kafkaTemplate.send("invoice.discrepancy", event)
-                .whenComplete((result, ex) -> {
-                    if (ex != null) log.error("Failed to publish event to invoice.discrepancy: {}", ex.getMessage());
-                });
+            outboxService.enqueue("invoice.discrepancy", String.valueOf(invoiceId), event);
             log.info("Invoice {} disputed via 3-way match for PO {}", invoiceId, poId);
         }
         
@@ -457,10 +499,7 @@ public class DeliveryInvoiceService {
             .markedPaidBy(markedBy)
             .paidAt(LocalDateTime.now())
             .build();
-        kafkaTemplate.send("invoice.paid", event)
-            .whenComplete((result, ex) -> {
-                if (ex != null) log.error("Failed to publish event to invoice.paid: {}", ex.getMessage());
-            });
+        outboxService.enqueue("invoice.paid", String.valueOf(invoiceId), event);
         log.info("Invoice {} manually marked as paid by user {}", invoiceId, markedBy);
         return paid;
     }
@@ -492,16 +531,14 @@ public class DeliveryInvoiceService {
         
         Dispute savedDispute = disputeRepository.save(dispute);
 
-        kafkaTemplate.send("dispute.raised", Map.of(
+        outboxService.enqueue("dispute.raised", String.valueOf(savedDispute.getDisputeId()), Map.of(
             "disputeId", savedDispute.getDisputeId(),
             "poId", request.getPoId(),
             "disputeType", request.getDisputeType(),
             "description", request.getDescription(),
             "raisedBy", raisedBy,
             "raisedByRole", raisedByRole != null ? raisedByRole : ""
-        )).whenComplete((r, ex) -> {
-            if (ex != null) log.error("Failed to publish dispute.raised: {}", ex.getMessage());
-        });
+        ));
 
         log.info("Dispute raised: {} for PO: {}", savedDispute.getDisputeId(), request.getPoId());
         return mapToDisputeResponse(savedDispute);
@@ -541,15 +578,13 @@ public class DeliveryInvoiceService {
             });
         }
 
-        kafkaTemplate.send("dispute.resolved", Map.of(
+        outboxService.enqueue("dispute.resolved", String.valueOf(disputeId), Map.of(
             "disputeId", disputeId,
             "poId", resolvedDispute.getPoId() != null ? resolvedDispute.getPoId() : 0L,
             "resolution", request.getResolution() != null ? request.getResolution() : "",
             "resolvedBy", resolvedBy,
             "disputeType", resolvedDispute.getDisputeType() != null ? resolvedDispute.getDisputeType() : ""
-        )).whenComplete((r, ex) -> {
-            if (ex != null) log.error("Failed to publish dispute.resolved: {}", ex.getMessage());
-        });
+        ));
 
         log.info("Dispute resolved: {}", disputeId);
         return mapToDisputeResponse(resolvedDispute);

@@ -6,6 +6,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 @Data
 public class DeliveryRequest {
@@ -35,4 +36,7 @@ public class DeliveryRequest {
 
     /** Expected/order quantity for short-shipment detection */
     private Integer quantityOrdered;
+
+    /** Optional line-level detail so inventory can reserve/receive by itemCode. */
+    private List<DeliveryLineRequest> lines;
 }
