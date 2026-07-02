@@ -14,12 +14,17 @@ import java.util.Optional;
 @Repository
 public interface InventoryRepository extends JpaRepository<InventoryItem, Long>, JpaSpecificationExecutor<InventoryItem> {
     Optional<InventoryItem> findByItemCode(String itemCode);
+    Optional<InventoryItem> findByItemCodeAndTenantId(String itemCode, Long tenantId);
+    Optional<InventoryItem> findByTenantIdAndItemCode(Long tenantId, String itemCode);
+    Optional<InventoryItem> findByTenantIdAndBarcode(Long tenantId, String barcode);
+    List<InventoryItem> findByTenantId(Long tenantId);
+    List<InventoryItem> findByLocationId(Long locationId);
     List<InventoryItem> findByCategory(String category);
     List<InventoryItem> findByQuantityLessThanEqual(Integer threshold);
     Page<InventoryItem> findAll(Pageable pageable);
 
-    /** Returns all items where current quantity is at or below their individual minimum stock level. */
-    @Query("SELECT i FROM InventoryItem i WHERE i.quantity <= i.minStock")
+    /** Available qty (on-hand minus reserved) at or below minimum stock. */
+    @Query("SELECT i FROM InventoryItem i WHERE (i.quantity - COALESCE(i.reservedQuantity, 0)) <= i.minStock")
     List<InventoryItem> findLowStockItems();
 
     @Query("SELECT DISTINCT i.category FROM InventoryItem i WHERE i.category IS NOT NULL AND TRIM(i.category) <> '' ORDER BY i.category")

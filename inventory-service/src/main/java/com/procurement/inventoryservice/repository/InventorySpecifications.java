@@ -41,22 +41,42 @@ public final class InventorySpecifications {
         if (status == null || status == InventoryStockStatus.ALL) {
             return null;
         }
+        // available = quantity - COALESCE(reservedQuantity, 0)
         return switch (status) {
-            case IN_STOCK -> (root, query, cb) -> cb.and(
-                cb.greaterThan(root.get("quantity"), root.get("minStock")),
-                cb.lessThanOrEqualTo(root.get("quantity"), root.get("maxStock"))
-            );
-            case LOW -> (root, query, cb) -> cb.and(
-                cb.greaterThan(root.get("quantity"), 0),
-                cb.lessThanOrEqualTo(root.get("quantity"), root.get("minStock"))
-            );
-            case OUT -> (root, query, cb) -> cb.equal(root.get("quantity"), 0);
-            case OVER_MAX -> (root, query, cb) -> cb.and(
-                cb.greaterThan(root.get("quantity"), root.get("minStock")),
-                cb.greaterThan(root.get("quantity"), root.get("maxStock"))
-            );
-            case NEEDS_ATTENTION -> (root, query, cb) ->
-                cb.lessThanOrEqualTo(root.get("quantity"), root.get("minStock"));
+            case IN_STOCK -> (root, query, cb) -> {
+                var available = cb.diff(root.get("quantity"),
+                    cb.coalesce(root.get("reservedQuantity"), cb.literal(0)));
+                return cb.and(
+                    cb.greaterThan(available, root.get("minStock")),
+                    cb.lessThanOrEqualTo(root.get("quantity"), root.get("maxStock"))
+                );
+            };
+            case LOW -> (root, query, cb) -> {
+                var available = cb.diff(root.get("quantity"),
+                    cb.coalesce(root.get("reservedQuantity"), cb.literal(0)));
+                return cb.and(
+                    cb.greaterThan(available, 0),
+                    cb.lessThanOrEqualTo(available, root.get("minStock"))
+                );
+            };
+            case OUT -> (root, query, cb) -> {
+                var available = cb.diff(root.get("quantity"),
+                    cb.coalesce(root.get("reservedQuantity"), cb.literal(0)));
+                return cb.lessThanOrEqualTo(available, 0);
+            };
+            case OVER_MAX -> (root, query, cb) -> {
+                var available = cb.diff(root.get("quantity"),
+                    cb.coalesce(root.get("reservedQuantity"), cb.literal(0)));
+                return cb.and(
+                    cb.greaterThan(available, root.get("minStock")),
+                    cb.greaterThan(root.get("quantity"), root.get("maxStock"))
+                );
+            };
+            case NEEDS_ATTENTION -> (root, query, cb) -> {
+                var available = cb.diff(root.get("quantity"),
+                    cb.coalesce(root.get("reservedQuantity"), cb.literal(0)));
+                return cb.lessThanOrEqualTo(available, root.get("minStock"));
+            };
             default -> null;
         };
     }

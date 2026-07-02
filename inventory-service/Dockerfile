@@ -5,7 +5,7 @@ WORKDIR /app
 COPY pom.xml .
 RUN --mount=type=cache,target=/root/.m2 mvn dependency:go-offline -B
 
-# Copy source code and build
+# Copy source code and build (bust: p2-p3-replenish-20260719)
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2 mvn package -DskipTests
 
