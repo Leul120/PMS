@@ -15,4 +15,20 @@ public class KafkaConfig {
                 .replicas(1)
                 .build();
     }
+
+    @Bean
+    public NewTopic inventoryReservedTopic() {
+        return TopicBuilder.name("inventory.reserved")
+                .partitions(3)
+                .replicas(1)
+                .build();
+    }
+
+    @Bean
+    public NewTopic inventoryReceivedTopic() {
+        return TopicBuilder.name("inventory.received")
+                .partitions(3)
+                .replicas(1)
+                .build();
+    }
 }

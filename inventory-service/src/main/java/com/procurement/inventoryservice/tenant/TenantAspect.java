@@ -27,17 +27,16 @@ public class TenantAspect {
     @Around("execution(public * com.procurement.inventoryservice.service..*(..))")
     public Object applyTenantFilter(ProceedingJoinPoint pjp) throws Throwable {
         Long tenantId = TenantContext.getCurrentTenant();
-        boolean isSuperAdmin = isSuperAdmin();
-        boolean applyFilter = tenantId != null && !isSuperAdmin;
-        boolean clearedForSuperAdmin = isSuperAdmin && tenantId != null;
+        // SUPER_ADMIN bypasses the Hibernate filter for cross-tenant reads, but must keep
+        // TenantContext when acting in a switched/JWT tenant (writes use requireCurrentTenant).
+        boolean applyFilter = tenantId != null && !isSuperAdmin();
 
         if (applyFilter) {
             Session session = entityManager.unwrap(Session.class);
             session.enableFilter("tenantFilter").setParameter("tenantId", tenantId);
             log.debug("Tenant filter applied: tenantId={}", tenantId);
-        } else if (clearedForSuperAdmin) {
-            TenantContext.clear();
-            log.debug("SUPER_ADMIN — tenant filter bypassed, tenant context cleared");
+        } else if (isSuperAdmin()) {
+            log.debug("SUPER_ADMIN — tenant filter bypassed (tenantContext={})", tenantId);
         }
 
         try {
@@ -45,8 +44,6 @@ public class TenantAspect {
         } finally {
             if (applyFilter) {
                 entityManager.unwrap(Session.class).disableFilter("tenantFilter");
-            } else if (clearedForSuperAdmin) {
-                TenantContext.setCurrentTenant(tenantId);
             }
         }
     }

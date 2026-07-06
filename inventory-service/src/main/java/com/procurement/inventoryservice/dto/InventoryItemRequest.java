@@ -15,12 +15,15 @@ public class InventoryItemRequest {
     @NotBlank(message = "Item code is required")
     private String itemCode;
 
+    /** Optional unique barcode for warehouse scan. */
+    private String barcode;
+
     @NotBlank(message = "Name is required")
     private String name;
 
     private String description;
 
-    @NotNull(message = "Quantity is required")
+    /** Required on create; ignored on update (qty changes via adjust/movements). */
     @Min(value = 0, message = "Quantity cannot be negative")
     private Integer quantity;
 
@@ -32,7 +35,22 @@ public class InventoryItemRequest {
     @Min(value = 1, message = "Max stock must be at least 1")
     private Integer maxStock;
 
+    private Integer reorderPoint;
+    private Integer reorderQuantity;
+
     private String unit;
     private String location;
     private String category;
+
+    private Long locationId;
+
+    /** STOCK | SERVICE | KIT | ASSET */
+    private String itemType;
+
+    /** NONE | LOT | SERIAL | BATCH */
+    private String trackingMode;
+
+    private String attributesJson;
+
+    private String baseUom;
 }

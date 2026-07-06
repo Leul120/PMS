@@ -26,6 +26,14 @@ public class GlobalExceptionHandler {
             .error("Forbidden").message("You do not have permission to perform this action").build());
     }
 
+    @ExceptionHandler(NullPointerException.class)
+    public ResponseEntity<ErrorResponse> handleNpe(NullPointerException ex) {
+        log.error("Unexpected NPE", ex);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(ErrorResponse.builder()
+            .timestamp(LocalDateTime.now()).status(HttpStatus.INTERNAL_SERVER_ERROR.value())
+            .error("Internal Server Error").message("An unexpected error occurred").build());
+    }
+
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<ErrorResponse> handleRuntimeException(RuntimeException ex) {
         String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase() : "";
@@ -35,12 +43,12 @@ public class GlobalExceptionHandler {
             status = HttpStatus.NOT_FOUND; error = "Not Found";
         } else if (msg.contains("already exists") || msg.contains("duplicate")) {
             status = HttpStatus.CONFLICT; error = "Conflict";
-        } else if (msg.contains("insufficient") || msg.contains("cannot")) {
+        } else if (msg.contains("insufficient") || msg.contains("cannot ")) {
             status = HttpStatus.UNPROCESSABLE_ENTITY; error = "Unprocessable Entity";
         } else {
             status = HttpStatus.BAD_REQUEST; error = "Bad Request";
         }
-        log.error("[{}] {}", status.value(), ex.getMessage());
+        log.error("[{}] {}", status.value(), ex.getMessage(), ex);
         return ResponseEntity.status(status).body(ErrorResponse.builder()
             .timestamp(LocalDateTime.now()).status(status.value())
             .error(error).message(ex.getMessage()).build());
