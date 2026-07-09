@@ -34,4 +34,6 @@ public class RFQResponse {
     private Integer bidCount;
 
     private Long requisitionId;
+
+    private String sourcingType;
 }

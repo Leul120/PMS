@@ -63,8 +63,6 @@ spring:
         mode: service
 
 services:
-  auth:
-    url: ${AUTH_SERVICE_URL:http://localhost:8081}
   vendor:
     url: ${VENDOR_SERVICE_URL:http://localhost:8082}
   scoring:
@@ -79,8 +77,6 @@ resilience4j:
         waitDurationInOpenState: 10s
         permittedNumberOfCallsInHalfOpenState: 3
     instances:
-      authService:
-        baseConfig: default
       vendorService:
         baseConfig: default
       scoringService:

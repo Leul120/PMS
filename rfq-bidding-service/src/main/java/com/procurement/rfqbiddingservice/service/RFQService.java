@@ -1,5 +1,6 @@
 package com.procurement.rfqbiddingservice.service;
 
+import com.procurement.rfqbiddingservice.domain.SourcingType;
 import com.procurement.rfqbiddingservice.dto.*;
 import com.procurement.rfqbiddingservice.entity.Bid;
 import com.procurement.rfqbiddingservice.entity.RFQ;
@@ -28,7 +29,6 @@ import org.hibernate.Session;
 import org.hibernate.Filter;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.retry.annotation.Retryable;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -50,7 +50,7 @@ public class RFQService {
     
     private final RFQRepository rfqRepository;
     private final BidRepository bidRepository;
-    private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final OutboxService outboxService;
     private final VendorClient vendorClient;
     private final CategoryClient categoryClient;
     private final ScoringClient scoringClient;
@@ -76,6 +76,7 @@ public class RFQService {
         rfq.setCategoryId(request.getCategoryId());
         rfq.setExpectedQuantity(request.getExpectedQuantity());
         rfq.setRequisitionId(request.getRequisitionId());
+        rfq.setSourcingType(SourcingType.normalize(request.getSourcingType()));
         
         RFQ savedRFQ = rfqRepository.save(rfq);
 
@@ -93,10 +94,7 @@ public class RFQService {
             .vendorEmails(vendorEmails)
             .build();
 
-        kafkaTemplate.send("rfq.published", event)
-            .whenComplete((result, ex) -> {
-                if (ex != null) log.error("Failed to publish event to rfq.published: {}", ex.getMessage());
-            });
+        outboxService.enqueue("rfq.published", String.valueOf(savedRFQ.getRfqId()), event);
         log.info("RFQ created and published: {} (notifying {} vendor(s))", savedRFQ.getRfqId(), vendorEmails.size());
 
         return mapToRFQResponse(savedRFQ, 0); // newly created — no bids yet
@@ -110,6 +108,7 @@ public class RFQService {
             String status,
             String statuses,
             Long categoryId,
+            String sourcingType,
             String sort) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         boolean isVendor = auth != null && auth.getAuthorities().stream()
@@ -121,7 +120,7 @@ public class RFQService {
         }
 
         Specification<RFQ> spec = RFQSpecifications.combine(
-            search, effectiveStatus, statuses, categoryId);
+            search, effectiveStatus, statuses, categoryId, sourcingType);
         Page<RFQ> rfqPage = queryRfqs(
             spec, PageRequest.of(page, size, resolveRfqSort(sort)), isVendor);
 
@@ -223,6 +222,9 @@ public class RFQService {
         if (request.getRequisitionId() != null) {
             rfq.setRequisitionId(request.getRequisitionId());
         }
+        if (request.getSourcingType() != null) {
+            rfq.setSourcingType(SourcingType.normalize(request.getSourcingType()));
+        }
         
         RFQ updatedRFQ = rfqRepository.save(rfq);
         log.info("RFQ updated: {}", rfqId);
@@ -301,6 +303,11 @@ public class RFQService {
             throw new RuntimeException("RFQ deadline has passed");
         }
 
+        if (!SourcingType.isInfoOnly(rfq.getSourcingType())
+                && (request.getBidAmount() == null || request.getBidAmount().compareTo(BigDecimal.ZERO) <= 0)) {
+            throw new RuntimeException("Bid amount is required for " + SourcingType.normalize(rfq.getSourcingType()));
+        }
+
         // Derive vendorId from the authenticated user's profile — never trust request body
         Long resolvedVendorId = null;
         if (userId != null) {
@@ -367,10 +374,7 @@ public class RFQService {
             .rfqTitle(rfq.getTitle())
             .build();
         
-        kafkaTemplate.send("bid.submitted", event)
-            .whenComplete((result, ex) -> {
-                if (ex != null) log.error("Failed to publish event to bid.submitted: {}", ex.getMessage());
-            });
+        outboxService.enqueue("bid.submitted", String.valueOf(savedBid.getBidId()), event);
         log.info("Bid submitted: {} for RFQ: {}", savedBid.getBidId(), request.getRfqId());
         
         return mapToBidResponse(savedBid);
@@ -517,6 +521,12 @@ public class RFQService {
         Bid bid = bidRepository.findById(bidId)
             .orElseThrow(() -> new RuntimeException("Bid not found"));
 
+        RFQ parent = rfqRepository.findById(bid.getRfqId())
+            .orElseThrow(() -> new RuntimeException("RFQ not found"));
+        if (SourcingType.isInfoOnly(parent.getSourcingType())) {
+            throw new RuntimeException("RFI responses cannot be commercially awarded — close the RFI instead");
+        }
+
         // Auto-evaluate any unevaluated bids before awarding so callers don't need a separate step
         boolean anyEvaluated = bidRepository.findByRfqId(bid.getRfqId()).stream()
             .anyMatch(b -> b.getTotalScore() != null);
@@ -531,10 +541,8 @@ public class RFQService {
         bid.setStatus(BidStatus.AWARDED);
         Bid awardedBid = bidRepository.save(bid);
 
-        rfqRepository.findById(bid.getRfqId()).ifPresent(rfq -> {
-            rfq.setStatus("Awarded");
-            rfqRepository.save(rfq);
-        });
+        parent.setStatus("Awarded");
+        rfqRepository.save(parent);
 
         // Single bulk UPDATE instead of N individual saves
         bidRepository.rejectOtherBids(bid.getRfqId(), bidId);
@@ -607,6 +615,7 @@ public class RFQService {
             .expectedQuantity(rfq.getExpectedQuantity())
             .bidCount(bidCount)
             .requisitionId(rfq.getRequisitionId())
+            .sourcingType(rfq.getSourcingType() != null ? rfq.getSourcingType() : SourcingType.RFQ)
             .build();
     }
     

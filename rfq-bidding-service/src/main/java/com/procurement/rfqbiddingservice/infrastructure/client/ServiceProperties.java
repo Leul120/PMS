@@ -8,7 +8,6 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "services")
 public class ServiceProperties {
-    private ServiceConfig auth;
     private ServiceConfig vendor;
     private ServiceConfig scoring;
 

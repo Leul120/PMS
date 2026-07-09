@@ -24,4 +24,7 @@ public class RFQRequest {
     private Integer expectedQuantity;
 
     private Long requisitionId;
+
+    /** RFQ | RFI | RFP */
+    private String sourcingType;
 }

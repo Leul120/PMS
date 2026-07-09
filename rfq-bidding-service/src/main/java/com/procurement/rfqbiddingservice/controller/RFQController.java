@@ -30,9 +30,10 @@ public class RFQController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String statuses,
             @RequestParam(required = false) Long categoryId,
+            @RequestParam(required = false) String sourcingType,
             @RequestParam(required = false, defaultValue = "created-desc") String sort) {
         return ResponseEntity.ok(rfqService.getAllRFQs(
-            page, size, search, status, statuses, categoryId, sort));
+            page, size, search, status, statuses, categoryId, sourcingType, sort));
     }
 
     @GetMapping("/status/{status}")

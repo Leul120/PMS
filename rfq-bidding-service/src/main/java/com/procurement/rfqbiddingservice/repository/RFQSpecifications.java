@@ -17,11 +17,21 @@ public final class RFQSpecifications {
             String search,
             String status,
             String statuses,
-            Long categoryId) {
+            Long categoryId,
+            String sourcingType) {
         return Specification.where(withSearch(search))
             .and(withStatus(status))
             .and(withStatuses(statuses))
-            .and(withCategoryId(categoryId));
+            .and(withCategoryId(categoryId))
+            .and(withSourcingType(sourcingType));
+    }
+
+    public static Specification<RFQ> withSourcingType(String sourcingType) {
+        if (!StringUtils.hasText(sourcingType) || "ALL".equalsIgnoreCase(sourcingType.trim())) {
+            return null;
+        }
+        String normalized = sourcingType.trim().toUpperCase(Locale.ROOT);
+        return (root, query, cb) -> cb.equal(cb.upper(root.get("sourcingType")), normalized);
     }
 
     public static Specification<RFQ> withCategoryId(Long categoryId) {

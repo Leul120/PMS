@@ -54,6 +54,10 @@ public class RFQ {
     /** Links back to the approved purchase requisition that initiated this RFQ. */
     private Long requisitionId;
 
+    /** RFQ | RFI | RFP — default RFQ. */
+    @Column(length = 10)
+    private String sourcingType = "RFQ";
+
     @Version
     private Long version;
 }

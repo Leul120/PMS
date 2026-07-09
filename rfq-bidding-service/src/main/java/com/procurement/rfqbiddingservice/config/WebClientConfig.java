@@ -21,15 +21,6 @@ public class WebClientConfig {
     private final ServiceProperties serviceProperties;
 
     @Bean
-    public WebClient authWebClient(WebClient.Builder builder) {
-        return builder
-                .baseUrl(serviceProperties.getAuth().getUrl())
-                .clientConnector(new ReactorClientHttpConnector(
-                        createHttpClient("auth-service")))
-                .build();
-    }
-
-    @Bean
     public WebClient vendorWebClient(WebClient.Builder builder) {
         return builder
                 .baseUrl(serviceProperties.getVendor().getUrl())
