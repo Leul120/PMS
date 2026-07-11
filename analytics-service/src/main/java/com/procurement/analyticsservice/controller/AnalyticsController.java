@@ -3,6 +3,7 @@ package com.procurement.analyticsservice.controller;
 import com.procurement.analyticsservice.infrastructure.client.ProcurementClient;
 import com.procurement.analyticsservice.infrastructure.client.RFQClient;
 import com.procurement.analyticsservice.infrastructure.client.VendorClient;
+import com.procurement.analyticsservice.service.SpendLedgerService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
@@ -23,11 +24,11 @@ public class AnalyticsController {
     private final VendorClient vendorClient;
     private final ProcurementClient procurementClient;
     private final RFQClient rfqClient;
+    private final SpendLedgerService spendLedgerService;
 
     // ── Spend Report ──────────────────────────────────────────────────────────
 
     @GetMapping("/reports/spend")
-    @Cacheable(value = "spendingReports", key = "'spend-report'")
     public Mono<ResponseEntity<Map<String, Object>>> getSpendReport() {
         return procurementClient.getPurchaseOrders().map(purchaseOrders -> {
             double totalSpend = purchaseOrders.stream()
@@ -60,6 +61,8 @@ public class AnalyticsController {
             long pendingCount = purchaseOrders.stream()
                 .filter(po -> "Pending Approval".equalsIgnoreCase(String.valueOf(po.get("status")))).count();
 
+            Map<String, Object> ledger = spendLedgerService.historyForCurrentTenant();
+
             Map<String, Object> report = new LinkedHashMap<>();
             report.put("totalSpend", totalSpend);
             report.put("totalOrders", purchaseOrders.size());
@@ -68,9 +71,17 @@ public class AnalyticsController {
             report.put("averageOrderValue", purchaseOrders.isEmpty() ? 0 : totalSpend / purchaseOrders.size());
             report.put("spendByStatus", spendByStatus);
             report.put("topVendorsBySpend", topVendors);
+            report.put("committedSpend", ledger.get("totalCommitted"));
+            report.put("committedByCostCenter", ledger.get("byCostCenter"));
+            report.put("committedCount", ledger.get("count"));
             report.put("period", String.valueOf(Year.now().getValue()));
             return ResponseEntity.ok(report);
         });
+    }
+
+    @GetMapping("/reports/spend/history")
+    public ResponseEntity<Map<String, Object>> getSpendHistory() {
+        return ResponseEntity.ok(spendLedgerService.historyForCurrentTenant());
     }
 
     // ── Vendor Comparison ─────────────────────────────────────────────────────
