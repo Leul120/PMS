@@ -35,7 +35,8 @@ public class NotificationService {
                     "vendor.verified", "rfq.published", "bid.submitted", "po.approved",
                     "delivery.completed", "invoice.discrepancy", "inventory.low-stock",
                     "dispute.raised", "dispute.resolved", "score.updated",
-                    "bid.deadline.approaching", "approval.pending"
+                    "bid.deadline.approaching", "approval.pending",
+                    "approval.reminder", "approval.escalated", "spend.committed"
             },
             groupId = "notification-service-group",
             containerFactory = "kafkaListenerContainerFactory")
@@ -59,6 +60,9 @@ public class NotificationService {
                 case "score.updated" -> handleScoreUpdated(event);
                 case "bid.deadline.approaching" -> handleBidDeadlineApproaching(event);
                 case "approval.pending" -> handleApprovalPending(event);
+                case "approval.reminder" -> handleApprovalReminder(event);
+                case "approval.escalated" -> handleApprovalEscalated(event);
+                case "spend.committed" -> handleSpendCommitted(event);
                 default -> log.warn("Unhandled notification topic: {}", record.topic());
             }
         } catch (Exception e) {
@@ -339,6 +343,7 @@ public class NotificationService {
         Long poId = toLong(event.get("poId"));
         Object amount = event.get("totalAmount");
         Long requestedBy = toLong(event.get("requestedBy"));
+        if (requestedBy == null) requestedBy = toLong(event.get("createdBy"));
         log.info("Approval pending: poId={}, amount={}", poId, amount);
 
         String poNumber = "PO-" + String.format("%06d", poId != null ? poId : 0);
@@ -348,6 +353,48 @@ public class NotificationService {
             poNumber + " for $" + amount + " requires your approval.\n" +
             "Requested by user #" + requestedBy + ".\n" +
             "Log in to review and approve or reject.",
+            "PURCHASE_ORDER", poId != null ? poId.toString() : null, poId);
+    }
+
+    public void handleApprovalReminder(Map<String, Object> event) {
+        Long tenantId = toLong(event.get("tenantId"));
+        String docType = String.valueOf(event.getOrDefault("docType", "PO"));
+        Long docId = toLong(event.get("docId"));
+        Object hours = event.get("hoursWaiting");
+        Object amount = event.get("totalAmount");
+        String label = docType + "-" + String.format("%06d", docId != null ? docId : 0);
+        saveNotification(tenantId, null, "APPROVAL",
+            "Approval Reminder — " + label,
+            label + " (amount $" + amount + ") has been waiting " + hours + " hours for approval.",
+            "PO".equals(docType) ? "PURCHASE_ORDER" : "REQUISITION",
+            docId != null ? docId.toString() : null, docId);
+    }
+
+    public void handleApprovalEscalated(Map<String, Object> event) {
+        Long tenantId = toLong(event.get("tenantId"));
+        String docType = String.valueOf(event.getOrDefault("docType", "PO"));
+        Long docId = toLong(event.get("docId"));
+        Object hours = event.get("hoursWaiting");
+        Object escalateTo = event.get("escalateToRole");
+        String label = docType + "-" + String.format("%06d", docId != null ? docId : 0);
+        saveNotification(tenantId, null, "APPROVAL",
+            "Approval Escalated — " + label,
+            label + " exceeded SLA (" + hours + "h). Escalate to role: "
+                + (escalateTo != null ? escalateTo : "ADMIN") + ".",
+            "PO".equals(docType) ? "PURCHASE_ORDER" : "REQUISITION",
+            docId != null ? docId.toString() : null, docId);
+    }
+
+    public void handleSpendCommitted(Map<String, Object> event) {
+        Long tenantId = toLong(event.get("tenantId"));
+        Long poId = toLong(event.get("poId"));
+        Object amount = event.get("amount");
+        Object costCenter = event.get("costCenter");
+        String poNumber = "PO-" + String.format("%06d", poId != null ? poId : 0);
+        saveNotification(tenantId, null, "SYSTEM",
+            "Spend Committed — " + poNumber,
+            poNumber + " committed $" + amount
+                + (costCenter != null ? " to cost center " + costCenter : "") + ".",
             "PURCHASE_ORDER", poId != null ? poId.toString() : null, poId);
     }
 
