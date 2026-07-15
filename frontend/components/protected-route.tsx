@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuthStore, validateAndCleanAuth } from "@/lib/auth-store";
-import { getDashboardByRole } from "@/components/require-role";
+import { getHomePath } from "@/components/require-role";
 import { Loader2 } from "lucide-react";
 
 const publicRoutes = ["/login", "/register", "/forgot-password", "/reset-password", "/vendor-register"];
@@ -11,7 +11,7 @@ const publicRoutes = ["/login", "/register", "/forgot-password", "/reset-passwor
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { isAuthenticated, user } = useAuthStore();
+  const { isAuthenticated, user, permissions, hasPermission, roleFamily } = useAuthStore();
   const [isHydrated, setIsHydrated] = useState(false);
   const isPublicRoute = publicRoutes.includes(pathname);
 
@@ -45,9 +45,9 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
     if (isAuthenticated && isPublicRoute) {
       const userRole = user?.role || user?.roleName;
-      router.push(userRole ? getDashboardByRole(userRole) : "/dashboard");
+      router.push(getHomePath(userRole, permissions, hasPermission, roleFamily));
     }
-  }, [isHydrated, isAuthenticated, isPublicRoute, router, user, pathname]);
+  }, [isHydrated, isAuthenticated, isPublicRoute, router, user, pathname, permissions, hasPermission, roleFamily]);
 
   if (!isHydrated || (!isAuthenticated && !isPublicRoute)) {
     return (

@@ -81,6 +81,8 @@ export function Header() {
       operatingContext: meta.operatingContext,
       availableContexts: meta.availableContexts,
       supplierRole: meta.supplierRole,
+      permissions: meta.permissions,
+      roleFamily: meta.roleFamily,
     });
   }
 
@@ -106,7 +108,7 @@ export function Header() {
       const response = await authApi.switchContext(context);
       applySession(response);
       toast({ title: `Now in ${CONTEXT_LABELS[context]} mode` });
-      router.push(context === "SALES" ? "/dashboard/vendor" : "/");
+      router.push(context === "SALES" ? "/dashboard/sales" : "/");
       router.refresh();
     } catch (err) {
       toast({

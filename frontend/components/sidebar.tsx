@@ -21,11 +21,13 @@ import {
   ClipboardList,
   Receipt,
   Star,
+  FileSignature,
+  FilePieChart,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { useAuthStore, UserRole } from "@/lib/auth-store";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import type { OperatingContext } from "@/lib/operating-context";
 import { CONTEXT_LABELS } from "@/lib/operating-context";
 
@@ -33,67 +35,66 @@ interface NavItem {
   name: string;
   href: string;
   icon: React.ElementType;
-  allowedRoles: UserRole[];
   group: string;
-  /** Which operating context shows this link */
   contexts: OperatingContext[];
+  /** Prefer this — shown when user has the permission (or SUPER_ADMIN). */
+  requiredPermission?: string;
+  /** Any of these permissions grants access */
+  anyOfPermissions?: string[];
+  /** Platform-only: exact role match (e.g. SUPER_ADMIN tenants). */
+  requiredRoles?: string[];
+  /** Sales portal items when in SALES context */
+  salesOnly?: boolean;
 }
 
-const ALL_VENDOR: UserRole[] = ["VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "VENDOR_LOGISTICS"];
-
-const BUYER_ROLES: UserRole[] = ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "REQUESTER", "SUPER_ADMIN"];
-
 const navigation: NavItem[] = [
-  // ── Procurement context ──
-  { name: "Dashboard", href: "/", icon: LayoutDashboard, allowedRoles: ["ADMIN", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Dashboard", href: "/dashboard/officer", icon: LayoutDashboard, allowedRoles: ["OFFICER"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Dashboard", href: "/requisitions", icon: LayoutDashboard, allowedRoles: ["REQUESTER"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Dashboard", href: "/dashboard/manager", icon: LayoutDashboard, allowedRoles: ["MANAGER"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Dashboard", href: "/dashboard/director", icon: LayoutDashboard, allowedRoles: ["DIRECTOR"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Dashboard", href: "/dashboard/auditor", icon: LayoutDashboard, allowedRoles: ["AUDITOR"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Vendors", href: "/vendors", icon: Building2, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Requisitions", href: "/requisitions", icon: ClipboardList, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "REQUESTER", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "RFQ & Bids", href: "/rfq", icon: Gavel, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "PO Approval", href: "/procurement", icon: ShoppingCart, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Order Tracking", href: "/orders", icon: FileText, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Deliveries", href: "/deliveries", icon: Truck, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Invoices", href: "/invoices", icon: Receipt, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Inventory", href: "/inventory", icon: Package, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Analytics", href: "/analytics", icon: BarChart3, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Vendor Performance", href: "/vendors/performance", icon: Star, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Procurement" },
-  { name: "Tenants", href: "/tenants", icon: Building2, allowedRoles: ["SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Admin" },
-  { name: "Admin Panel", href: "/dashboard/admin", icon: Shield, allowedRoles: ["ADMIN", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Admin" },
-  { name: "Team", href: "/users", icon: UserCog, allowedRoles: ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Admin" },
+  // Dynamic home — same href for everyone; page content adapts
+  {
+    name: "Dashboard",
+    href: "/",
+    icon: LayoutDashboard,
+    contexts: ["PROCUREMENT"],
+    group: "Procurement",
+    anyOfPermissions: [
+      "analytics:read",
+      "po:read",
+      "rfq:read",
+      "requisitions:create",
+      "vendors:read",
+      "users:read",
+    ],
+  },
+  { name: "Vendors", href: "/vendors", icon: Building2, requiredPermission: "vendors:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Requisitions", href: "/requisitions", icon: ClipboardList, requiredPermission: "requisitions:create", anyOfPermissions: ["requisitions:approve"], contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "RFQ & Bids", href: "/rfq", icon: Gavel, requiredPermission: "rfq:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Contracts", href: "/contracts", icon: FileSignature, requiredPermission: "contracts:read", anyOfPermissions: ["contracts:manage"], contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Budgets", href: "/budgets", icon: FilePieChart, requiredPermission: "budgets:read", anyOfPermissions: ["budgets:manage"], contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "PO Approval", href: "/procurement", icon: ShoppingCart, requiredPermission: "po:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Order Tracking", href: "/orders", icon: FileText, requiredPermission: "po:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Deliveries", href: "/deliveries", icon: Truck, requiredPermission: "deliveries:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Invoices", href: "/invoices", icon: Receipt, requiredPermission: "invoices:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Inventory", href: "/inventory", icon: Package, requiredPermission: "inventory:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Inventory Ops", href: "/inventory/ops", icon: Package, requiredPermission: "inventory:update", anyOfPermissions: ["inventory:adjust", "inventory:approve"], contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Analytics", href: "/analytics", icon: BarChart3, requiredPermission: "analytics:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Vendor Performance", href: "/vendors/performance", icon: Star, requiredPermission: "scoring:read", contexts: ["PROCUREMENT"], group: "Procurement" },
+  { name: "Tenants", href: "/tenants", icon: Building2, requiredRoles: ["SUPER_ADMIN"], contexts: ["PROCUREMENT"], group: "Admin" },
+  { name: "Admin Panel", href: "/dashboard/admin", icon: Shield, requiredPermission: "users:create", anyOfPermissions: ["settings:update"], contexts: ["PROCUREMENT"], group: "Admin" },
+  { name: "Team", href: "/users", icon: UserCog, requiredPermission: "users:read", contexts: ["PROCUREMENT"], group: "Admin" },
 
-  // ── Sales (supplier) context ──
-  { name: "Sales Dashboard", href: "/dashboard/vendor", icon: LayoutDashboard, allowedRoles: ALL_VENDOR, contexts: ["SALES"], group: "Sales Portal" },
-  { name: "Opportunities", href: "/rfq", icon: Gavel, allowedRoles: ALL_VENDOR, contexts: ["SALES"], group: "Sales Portal" },
-  { name: "Customer Orders", href: "/orders", icon: FileText, allowedRoles: ALL_VENDOR, contexts: ["SALES"], group: "Sales Portal" },
-  { name: "Shipments", href: "/deliveries", icon: Truck, allowedRoles: ALL_VENDOR, contexts: ["SALES"], group: "Sales Portal" },
-  { name: "Invoicing", href: "/invoices", icon: Receipt, allowedRoles: ALL_VENDOR, contexts: ["SALES"], group: "Sales Portal" },
-  { name: "My Performance", href: "/vendors/performance", icon: Star, allowedRoles: ALL_VENDOR, contexts: ["SALES"], group: "Sales Portal" },
-  { name: "My Company", href: "/company", icon: Building2, allowedRoles: ["VENDOR_ADMIN"], contexts: ["SALES"], group: "Sales Portal" },
-  { name: "Sales Team", href: "/users", icon: UserCog, allowedRoles: ["VENDOR_ADMIN"], contexts: ["SALES"], group: "Sales Portal" },
+  // Sales
+  { name: "Sales Dashboard", href: "/dashboard/sales", icon: LayoutDashboard, contexts: ["SALES"], group: "Sales Portal", salesOnly: true },
+  { name: "Opportunities", href: "/rfq", icon: Gavel, requiredPermission: "rfq:read", contexts: ["SALES"], group: "Sales Portal", salesOnly: true },
+  { name: "Customer Orders", href: "/orders", icon: FileText, requiredPermission: "po:read", contexts: ["SALES"], group: "Sales Portal", salesOnly: true },
+  { name: "Shipments", href: "/deliveries", icon: Truck, requiredPermission: "deliveries:read", contexts: ["SALES"], group: "Sales Portal", salesOnly: true },
+  { name: "Invoicing", href: "/invoices", icon: Receipt, requiredPermission: "invoices:read", contexts: ["SALES"], group: "Sales Portal", salesOnly: true },
+  { name: "My Performance", href: "/vendors/performance", icon: Star, requiredPermission: "scoring:read", contexts: ["SALES"], group: "Sales Portal", salesOnly: true },
+  { name: "My Company", href: "/company", icon: Building2, requiredPermission: "vendors:update", contexts: ["SALES"], group: "Sales Portal", salesOnly: true },
+  { name: "Sales Team", href: "/users", icon: UserCog, requiredPermission: "users:create", contexts: ["SALES"], group: "Sales Portal", salesOnly: true },
 
-  // ── Shared account ──
-  { name: "Notifications", href: "/notifications", icon: Bell, allowedRoles: [...BUYER_ROLES, ...ALL_VENDOR], contexts: ["PROCUREMENT", "SALES"], group: "Account" },
-  { name: "Settings", href: "/settings", icon: Settings, allowedRoles: [...BUYER_ROLES, ...ALL_VENDOR], contexts: ["PROCUREMENT", "SALES"], group: "Account" },
+  // Account — any authenticated user
+  { name: "Notifications", href: "/notifications", icon: Bell, contexts: ["PROCUREMENT", "SALES"], group: "Account" },
+  { name: "Settings", href: "/settings", icon: Settings, contexts: ["PROCUREMENT", "SALES"], group: "Account", anyOfPermissions: ["settings:read", "settings:update", "workflows:manage"] },
 ];
-
-const ROLE_LABELS: Record<string, string> = {
-  ADMIN: "Administrator",
-  OFFICER: "Procurement Officer",
-  MANAGER: "Manager",
-  AUDITOR: "Auditor",
-  VENDOR: "Vendor",
-  VENDOR_ADMIN: "Supplier Admin",
-  VENDOR_SALES: "Sales",
-  VENDOR_FINANCE: "Finance",
-  VENDOR_LOGISTICS: "Logistics",
-  REQUESTER: "Requester",
-  DIRECTOR: "Director",
-  SUPER_ADMIN: "Super Administrator",
-};
 
 const GROUP_ORDER = ["Procurement", "Sales Portal", "Admin", "Account"];
 
@@ -125,7 +126,7 @@ function NavLinks({ items, pathname }: { items: NavItem[]; pathname: string }) {
                     "flex items-center gap-3 rounded px-3 py-1.5 text-xs font-medium transition-colors",
                     isActive
                       ? "bg-primary/10 text-primary"
-                      : "text-gray-600 hover:bg-gray-50 hover:text-gray-900",
+                      : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
                   )}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
@@ -145,14 +146,12 @@ function SidebarFooter({ pathname }: { pathname: string }) {
   const user = useAuthStore((state) => state.user);
   const operatingContext = useAuthStore((state) => state.operatingContext);
   const role = user?.role || user?.roleName || "";
-  const initials = (
-    (user?.firstName?.[0] || "") + (user?.lastName?.[0] || "")
-  ).toUpperCase() || "U";
+  const initials = ((user?.firstName?.[0] || "") + (user?.lastName?.[0] || "")).toUpperCase() || "U";
 
   return (
     <div className="border-t border-gray-100 p-3 space-y-0.5">
       <div className="px-3 py-1 text-[10px] text-gray-400">
-        {CONTEXT_LABELS[operatingContext]} · {ROLE_LABELS[role] || role}
+        {CONTEXT_LABELS[operatingContext]} · {role.replace(/_/g, " ") || "User"}
       </div>
       <Link
         href="/profile"
@@ -160,7 +159,7 @@ function SidebarFooter({ pathname }: { pathname: string }) {
           "flex items-center gap-3 rounded px-3 py-1.5 text-xs font-medium transition-colors",
           pathname === "/profile"
             ? "bg-primary/10 text-primary"
-            : "text-gray-600 hover:bg-gray-50 hover:text-gray-900",
+            : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
         )}
       >
         <div className="h-6 w-6 rounded-full bg-primary/10 text-primary flex items-center justify-center text-[9px] font-semibold shrink-0">
@@ -188,13 +187,30 @@ function SidebarFooter({ pathname }: { pathname: string }) {
 function useFilteredNav() {
   const user = useAuthStore((state) => state.user);
   const operatingContext = useAuthStore((state) => state.operatingContext);
-  const userRole = (user?.role || user?.roleName) as UserRole;
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const hasAnyPermission = useAuthStore((state) => state.hasAnyPermission);
+  const hasRole = useAuthStore((state) => state.hasRole);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
+  const userRole = (user?.role || user?.roleName || "").toUpperCase();
+  const isSales = operatingContext === "SALES";
 
-  return navigation.filter(
-    (item) =>
-      item.contexts.includes(operatingContext) &&
-      item.allowedRoles.includes(userRole),
-  );
+  return navigation.filter((item) => {
+    if (!item.contexts.includes(operatingContext)) return false;
+
+    if (item.requiredRoles?.length) {
+      return hasRole(item.requiredRoles);
+    }
+
+    // Account items without permission → any authenticated user
+    if (!item.requiredPermission && !item.anyOfPermissions?.length) {
+      if (item.salesOnly) return isSales || isVendorRole(userRole, roleFamily);
+      return !!user;
+    }
+
+    if (item.requiredPermission && hasPermission(item.requiredPermission)) return true;
+    if (item.anyOfPermissions?.length && hasAnyPermission(item.anyOfPermissions)) return true;
+    return false;
+  });
 }
 
 export function Sidebar() {

@@ -4,16 +4,47 @@ import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import type { OperatingContext, OrganizationType } from "@/lib/operating-context";
 
-export type UserRole = "ADMIN" | "OFFICER" | "MANAGER" | "AUDITOR" | "VENDOR" | "VENDOR_ADMIN" | "VENDOR_SALES" | "VENDOR_FINANCE" | "VENDOR_LOGISTICS" | "DIRECTOR" | "SUPER_ADMIN" | "REQUESTER";
+/** Role names are tenant-defined strings (no fixed union). */
+export type UserRole = string;
 
-export function isVendorRole(role: string | undefined | null): boolean {
-  return role === "VENDOR" || role === "VENDOR_ADMIN" || role === "VENDOR_SALES" || role === "VENDOR_FINANCE" || role === "VENDOR_LOGISTICS";
+export type RoleFamily = "BUYER" | "VENDOR" | "PLATFORM";
+
+/** Humanize ROLE_NAME → "Role Name". */
+export function formatRoleLabel(role: string | undefined | null): string {
+  if (!role) return "";
+  return role
+    .replace(/_/g, " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export const VENDOR_ROLES: UserRole[] = ["VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "VENDOR_LOGISTICS"];
+/**
+ * Vendor-family roles: explicit session roleFamily, else name starts with VENDOR.
+ */
+export function isVendorRole(
+  role: string | undefined | null,
+  roleFamily?: string | null
+): boolean {
+  if (roleFamily) {
+    return roleFamily.toUpperCase() === "VENDOR";
+  }
+  if (!role) return false;
+  const r = role.toUpperCase();
+  return r === "VENDOR" || r.startsWith("VENDOR_");
+}
 
-export function isBuyerRole(role: string | undefined | null): boolean {
-  return !!role && ["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "REQUESTER", "SUPER_ADMIN"].includes(role);
+export function isBuyerRole(
+  role: string | undefined | null,
+  roleFamily?: string | null
+): boolean {
+  if (roleFamily) {
+    const f = roleFamily.toUpperCase();
+    return f === "BUYER" || f === "PLATFORM";
+  }
+  if (!role) return false;
+  const r = role.toUpperCase();
+  if (r === "SUPER_ADMIN") return true;
+  return !isVendorRole(r);
 }
 
 export interface TenantInfo {
@@ -42,6 +73,8 @@ export interface User {
 interface AuthState {
   user: User | null;
   token: string | null;
+  /** Effective permission keys for the current authenticated session (from JWT/login). */
+  permissions: string[] | null;
   tenantId: number | null;
   tenantName: string | null;
   tenantDomain: string | null;
@@ -49,6 +82,7 @@ interface AuthState {
   operatingContext: OperatingContext;
   availableContexts: string[];
   supplierRoleName: string | null;
+  roleFamily: RoleFamily | null;
   isAuthenticated: boolean;
   setAuth: (
     user: User,
@@ -59,166 +93,22 @@ interface AuthState {
       operatingContext?: OperatingContext;
       availableContexts?: string[];
       supplierRole?: string | null;
+      permissions?: string[];
+      roleFamily?: RoleFamily | string | null;
     },
   ) => void;
   logout: () => void;
-  hasRole: (roles: UserRole[]) => boolean;
-  hasPermission: (permission: Permission) => boolean;
+  hasRole: (roles: string[]) => boolean;
+  hasPermission: (permission: string) => boolean;
+  hasAnyPermission: (permissions: string[]) => boolean;
   isSalesContext: () => boolean;
 }
 
-export type Permission =
-  | "vendors:read" | "vendors:create" | "vendors:update" | "vendors:verify" | "vendors:delete"
-  | "rfq:read" | "rfq:create" | "rfq:update" | "rfq:close" | "rfq:cancel"
-  | "bids:read" | "bids:submit" | "bids:evaluate"
-  | "po:read" | "po:create" | "po:approve" | "po:reject"
-  | "requisitions:create" | "requisitions:approve"
-  | "deliveries:read" | "deliveries:update"
-  | "invoices:read" | "invoices:create" | "invoices:dispute" | "invoices:mark-paid" | "disputes:resolve" | "three-way-match:validate"
-  | "scoring:read" | "scoring:calculate"
-  | "inventory:read" | "inventory:update"
-  | "users:read" | "users:create" | "users:update" | "users:delete"
-  | "analytics:read" | "reports:view"
-  | "audit:read" | "compliance:view"
-  | "settings:read" | "settings:update";
-
-const rolePermissions: Record<UserRole, Permission[]> = {
-  ADMIN: [
-    "vendors:read", "vendors:create", "vendors:update", "vendors:verify", "vendors:delete",
-    "rfq:read", "rfq:create", "rfq:update", "rfq:close", "rfq:cancel",
-    "bids:read", "bids:evaluate",
-    "po:read", "po:create", "po:approve", "po:reject",
-    "requisitions:create", "requisitions:approve",
-    "deliveries:read", "deliveries:update",
-    "invoices:read", "invoices:create", "invoices:dispute", "invoices:mark-paid", "disputes:resolve", "three-way-match:validate",
-    "scoring:read", "scoring:calculate",
-    "inventory:read", "inventory:update",
-    "users:read", "users:create", "users:update", "users:delete",
-    "analytics:read", "reports:view",
-    "audit:read", "compliance:view",
-    "settings:read", "settings:update",
-  ],
-  OFFICER: [
-    "vendors:read", "vendors:create", "vendors:update", "vendors:verify",
-    "rfq:read", "rfq:create", "rfq:update", "rfq:close", "rfq:cancel",
-    "bids:read", "bids:evaluate",
-    "po:read", "po:create",
-    "requisitions:create",
-    "deliveries:read", "deliveries:update",
-    "invoices:read", "invoices:create", "invoices:dispute", "invoices:mark-paid", "disputes:resolve", "three-way-match:validate",
-    "scoring:read", "scoring:calculate",
-    "inventory:read", "inventory:update",
-    "analytics:read", "reports:view",
-    "users:read",
-  ],
-  MANAGER: [
-    "vendors:read",
-    "rfq:read",
-    "bids:read",
-    "po:read", "po:approve", "po:reject",
-    "requisitions:create", "requisitions:approve",
-    "deliveries:read", "invoices:read", "invoices:mark-paid",
-    "scoring:read",
-    "inventory:read",
-    "analytics:read", "reports:view",
-    "users:read",
-  ],
-  AUDITOR: [
-    "vendors:read",
-    "rfq:read",
-    "bids:read",
-    "po:read",
-    "deliveries:read", "invoices:read",
-    "scoring:read",
-    "inventory:read",
-    "users:read",
-    "audit:read", "compliance:view",
-    "analytics:read", "reports:view",
-  ],
-  VENDOR: [
-    "vendors:read",
-    "rfq:read",
-    "bids:read", "bids:submit",
-    "po:read",
-    "deliveries:read", "deliveries:update",
-    "invoices:read", "invoices:create", "invoices:dispute",
-    "scoring:read",
-  ],
-  VENDOR_ADMIN: [
-    "vendors:read",
-    "rfq:read",
-    "bids:read", "bids:submit",
-    "po:read",
-    "deliveries:read", "deliveries:update",
-    "invoices:read", "invoices:create", "invoices:dispute",
-    "scoring:read",
-    "users:read", "users:create",
-  ],
-  VENDOR_SALES: [
-    "vendors:read",
-    "rfq:read",
-    "bids:read", "bids:submit",
-    "po:read",
-    "deliveries:read",
-    "invoices:read",
-    "scoring:read",
-  ],
-  VENDOR_FINANCE: [
-    "vendors:read",
-    "rfq:read",
-    "bids:read",
-    "po:read",
-    "deliveries:read", "deliveries:update",
-    "invoices:read", "invoices:create", "invoices:dispute",
-    "scoring:read",
-  ],
-  VENDOR_LOGISTICS: [
-    "vendors:read",
-    "rfq:read",
-    "bids:read",
-    "po:read",
-    "deliveries:read", "deliveries:update",
-    "scoring:read",
-  ],
-  REQUESTER: [
-    "requisitions:create",
-    "rfq:read",
-    "po:read",
-    "deliveries:read",
-    "invoices:read",
-  ],
-  DIRECTOR: [
-    "vendors:read",
-    "rfq:read",
-    "bids:read",
-    "po:read", "po:approve", "po:reject",
-    "requisitions:approve",
-    "deliveries:read", "invoices:read",
-    "scoring:read",
-    "inventory:read",
-    "users:read",
-    "analytics:read", "reports:view",
-    "settings:read", "settings:update",
-  ],
-  SUPER_ADMIN: [
-    "vendors:read", "vendors:create", "vendors:update", "vendors:verify", "vendors:delete",
-    "rfq:read", "rfq:create", "rfq:update", "rfq:close", "rfq:cancel",
-    "bids:read", "bids:evaluate",
-    "po:read", "po:create", "po:approve", "po:reject",
-    "requisitions:create", "requisitions:approve",
-    "deliveries:read", "deliveries:update",
-    "invoices:read", "invoices:create", "invoices:dispute", "invoices:mark-paid", "disputes:resolve", "three-way-match:validate",
-    "scoring:read", "scoring:calculate",
-    "inventory:read", "inventory:update",
-    "users:read", "users:create", "users:update", "users:delete",
-    "analytics:read", "reports:view",
-    "audit:read", "compliance:view",
-    "settings:read", "settings:update",
-  ],
-};
+/** Permission keys are free-form strings matching the auth catalog. */
+export type Permission = string;
 
 function isValidJwt(token: string): boolean {
-  const parts = token.split('.');
+  const parts = token.split(".");
   return parts.length === 3 && parts.every((p) => p.length > 0);
 }
 
@@ -227,6 +117,7 @@ export const useAuthStore = create<AuthState>()(
     (set, get) => ({
       user: null,
       token: null,
+      permissions: null,
       tenantId: null,
       tenantName: null,
       tenantDomain: null,
@@ -234,49 +125,68 @@ export const useAuthStore = create<AuthState>()(
       operatingContext: "PROCUREMENT",
       availableContexts: [],
       supplierRoleName: null,
+      roleFamily: null,
       isAuthenticated: false,
-      setAuth: (user, token, tenant?, session?) => set({
-        user,
-        token,
-        tenantId: tenant?.tenantId ?? user.tenantId ?? null,
-        tenantName: tenant?.tenantName ?? user.tenantName ?? null,
-        tenantDomain: tenant?.tenantDomain ?? user.tenantDomain ?? null,
-        organizationType: session?.organizationType ?? null,
-        operatingContext: session?.operatingContext ?? "PROCUREMENT",
-        availableContexts: session?.availableContexts ?? [],
-        supplierRoleName: session?.supplierRole ?? null,
-        isAuthenticated: true,
-      }),
-      logout: () => set({
-        user: null, token: null, tenantId: null, tenantName: null, tenantDomain: null,
-        organizationType: null, operatingContext: "PROCUREMENT", availableContexts: [], supplierRoleName: null,
-        isAuthenticated: false,
-      }),
+      setAuth: (user, token, tenant?, session?) =>
+        set({
+          user,
+          token,
+          permissions: session?.permissions ?? get().permissions ?? null,
+          tenantId: tenant?.tenantId ?? user.tenantId ?? null,
+          tenantName: tenant?.tenantName ?? user.tenantName ?? null,
+          tenantDomain: tenant?.tenantDomain ?? user.tenantDomain ?? null,
+          organizationType: session?.organizationType ?? null,
+          operatingContext: session?.operatingContext ?? "PROCUREMENT",
+          availableContexts: session?.availableContexts ?? [],
+          supplierRoleName: session?.supplierRole ?? null,
+          roleFamily: (session?.roleFamily as RoleFamily) ?? get().roleFamily ?? null,
+          isAuthenticated: true,
+        }),
+      logout: () =>
+        set({
+          user: null,
+          token: null,
+          permissions: null,
+          tenantId: null,
+          tenantName: null,
+          tenantDomain: null,
+          organizationType: null,
+          operatingContext: "PROCUREMENT",
+          availableContexts: [],
+          supplierRoleName: null,
+          roleFamily: null,
+          isAuthenticated: false,
+        }),
       isSalesContext: () => get().operatingContext === "SALES",
       hasRole: (roles) => {
         const { user } = get();
         if (!user) return false;
-        const userRole = user.role || user.roleName;
-        return !!userRole && roles.includes(userRole);
+        const userRole = (user.role || user.roleName || "").toUpperCase();
+        return !!userRole && roles.map((r) => r.toUpperCase()).includes(userRole);
       },
       hasPermission: (permission) => {
-        const { user } = get();
+        const { user, permissions } = get();
         if (!user) return false;
-        const userRole = user.role || user.roleName;
-        if (!userRole) return false;
-        return (rolePermissions[userRole] || []).includes(permission);
+        const userRole = (user.role || user.roleName || "").toUpperCase();
+        // Platform super-admin always allowed
+        if (userRole === "SUPER_ADMIN") return true;
+        if (!permissions || permissions.length === 0) return false;
+        return permissions.includes(permission);
+      },
+      hasAnyPermission: (perms) => {
+        const { hasPermission } = get();
+        return perms.some((p) => hasPermission(p));
       },
     }),
     {
       name: "auth-storage",
-      storage: typeof window !== "undefined"
-        ? createJSONStorage(() => sessionStorage)
-        : undefined,
+      storage: typeof window !== "undefined" ? createJSONStorage(() => sessionStorage) : undefined,
       onRehydrateStorage: () => (state) => {
         if (state) {
           if (state.token && !isValidJwt(state.token)) {
             state.user = null;
             state.token = null;
+            state.permissions = null;
             state.tenantId = null;
             state.tenantName = null;
             state.tenantDomain = null;
@@ -290,8 +200,16 @@ export const useAuthStore = create<AuthState>()(
   )
 );
 
-export function getStoredAuth(): { user: User | null; token: string | null; tenantId: number | null; tenantName: string | null; tenantDomain: string | null } {
-  if (typeof window === "undefined") return { user: null, token: null, tenantId: null, tenantName: null, tenantDomain: null };
+export function getStoredAuth(): {
+  user: User | null;
+  token: string | null;
+  tenantId: number | null;
+  tenantName: string | null;
+  tenantDomain: string | null;
+} {
+  if (typeof window === "undefined") {
+    return { user: null, token: null, tenantId: null, tenantName: null, tenantDomain: null };
+  }
   try {
     const stored = sessionStorage.getItem("auth-storage");
     if (!stored) return { user: null, token: null, tenantId: null, tenantName: null, tenantDomain: null };

@@ -11,7 +11,7 @@ import { Eye, EyeOff, ArrowRight, Sparkles } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { authApi } from "@/lib/api";
 import { useAuthStore } from "@/lib/auth-store";
-import { getDashboardByRole } from "@/components/require-role";
+import { getHomePath } from "@/components/require-role";
 import { mapLoginToUser, sessionMetaFromLogin } from "@/lib/login-response";
 
 export default function LoginPage() {
@@ -38,6 +38,8 @@ export default function LoginPage() {
         operatingContext: meta.operatingContext,
         availableContexts: meta.availableContexts,
         supplierRole: meta.supplierRole,
+        permissions: meta.permissions,
+        roleFamily: meta.roleFamily,
       });
       // Store remember-me preference so the session persists across browser restarts
       if (rememberMe) {
@@ -59,8 +61,7 @@ export default function LoginPage() {
           title: "Welcome back!",
           description: `Signed in as ${user.firstName} ${user.lastName}`,
         });
-        const dashboardPath = getDashboardByRole(user.role);
-        router.push(dashboardPath);
+        router.push(getHomePath(user.role, meta.permissions, undefined, meta.roleFamily));
       }
     } catch (error) {
       toast({

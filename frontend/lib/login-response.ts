@@ -17,6 +17,8 @@ export type LoginPayload = {
   operatingContext?: OperatingContext | string;
   availableContexts?: string[];
   mustChangePassword?: boolean;
+  permissions?: string[];
+  roleFamily?: string | null;
 };
 
 export function mapLoginToUser(response: LoginPayload): User {
@@ -51,5 +53,7 @@ export function sessionMetaFromLogin(response: LoginPayload) {
     availableContexts: response.availableContexts || [],
     procurementRole: response.procurementRole,
     supplierRole: response.supplierRole,
+    permissions: response.permissions || undefined,
+    roleFamily: response.roleFamily || undefined,
   };
 }

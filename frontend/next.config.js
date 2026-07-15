@@ -1,6 +1,15 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  async redirects() {
+    return [
+      { source: '/dashboard/officer', destination: '/dashboard/ops', permanent: false },
+      { source: '/dashboard/manager', destination: '/dashboard/approvals', permanent: false },
+      { source: '/dashboard/director', destination: '/dashboard/executive', permanent: false },
+      { source: '/dashboard/auditor', destination: '/dashboard/compliance', permanent: false },
+      { source: '/dashboard/vendor', destination: '/dashboard/sales', permanent: false },
+    ];
+  },
   async rewrites() {
     // In Docker: API_GATEWAY_URL is set to http://api-gateway:8080
     // In local dev: falls back to http://localhost:8080

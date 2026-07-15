@@ -2,25 +2,35 @@
 
 import { ReactNode, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useAuthStore, UserRole } from "@/lib/auth-store";
+import { useAuthStore, UserRole, isVendorRole } from "@/lib/auth-store";
+
+/** Authenticated-only page guard (profile, notifications, etc.). */
+export function RequireAuth({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const { user, isAuthenticated } = useAuthStore();
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      router.replace("/login");
+    }
+  }, [isAuthenticated, router]);
+
+  if (!isAuthenticated || !user) return null;
+  return <>{children}</>;
+}
 
 interface RequireRoleProps {
   children: ReactNode;
-  allowedRoles: UserRole[];
+  /** Prefer RequireAccess with permissions. Kept for platform-only pages (e.g. SUPER_ADMIN). */
+  allowedRoles: string[];
 }
 
 /**
- * Page-level role guard.
- * - Not authenticated → redirect to /login
- * - Authenticated but wrong role → redirect to the user's own dashboard (silent, no "Access Denied")
- * - Correct role → render children immediately (synchronous check, no flash)
- *
- * The synchronous null-return prevents any child useEffect from firing before
- * the redirect completes, which stops unauthorized API calls entirely.
+ * Page-level role guard (prefer RequireAccess for feature pages).
  */
 export function RequireRole({ children, allowedRoles }: RequireRoleProps) {
   const router = useRouter();
-  const { user, hasRole, isAuthenticated } = useAuthStore();
+  const { user, hasRole, isAuthenticated, hasPermission, permissions, roleFamily } = useAuthStore();
 
   const userRole = user?.role || user?.roleName;
   const allowed = isAuthenticated && !!user && hasRole(allowedRoles);
@@ -31,68 +41,98 @@ export function RequireRole({ children, allowedRoles }: RequireRoleProps) {
       return;
     }
     if (user && !hasRole(allowedRoles)) {
-      router.replace(userRole ? getDashboardByRole(userRole) : "/login");
+      router.replace(getHomePath(userRole, permissions, hasPermission, roleFamily));
     }
-  }, [isAuthenticated, user, allowedRoles, hasRole, router, userRole]);
+  }, [isAuthenticated, user, allowedRoles, hasRole, router, userRole, permissions, hasPermission, roleFamily]);
 
-  // Synchronous guard — render nothing until role is confirmed.
-  // This prevents child components from mounting and firing API calls.
-  if (!allowed) {
-    return null;
-  }
+  if (!allowed) return null;
+  return <>{children}</>;
+}
 
+interface RequireAccessProps {
+  children: ReactNode;
+  permission: string;
+  /** Optional: also allow if user has any of these permissions */
+  anyOf?: string[];
+}
+
+/** Page guard by permission (from login JWT). SUPER_ADMIN always passes. */
+export function RequireAccess({ children, permission, anyOf = [] }: RequireAccessProps) {
+  const router = useRouter();
+  const { user, hasPermission, hasAnyPermission, isAuthenticated, permissions, roleFamily } = useAuthStore();
+  const userRole = user?.role || user?.roleName;
+
+  const allowed =
+    isAuthenticated &&
+    !!user &&
+    (hasPermission(permission) || (anyOf.length > 0 && hasAnyPermission(anyOf)));
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      router.replace("/login");
+      return;
+    }
+    if (user && !allowed) {
+      router.replace(getHomePath(userRole, permissions, hasPermission, roleFamily));
+    }
+  }, [isAuthenticated, user, allowed, router, userRole, permissions, hasPermission, roleFamily]);
+
+  if (!allowed) return null;
   return <>{children}</>;
 }
 
 interface RequirePermissionProps {
   children: ReactNode;
   permission: string;
-  /** Optional fallback — defaults to null (hidden). Use for inline elements only. */
   fallback?: ReactNode;
 }
 
-/**
- * Inline permission guard — hides children when the user lacks the permission.
- * Not for full pages; use RequireRole for pages.
- */
 export function RequirePermission({ children, permission, fallback = null }: RequirePermissionProps) {
   const { user, hasPermission, isAuthenticated } = useAuthStore();
-
   if (!isAuthenticated || !user) return null;
-  if (!hasPermission(permission as any)) return <>{fallback}</>;
+  if (!hasPermission(permission)) return <>{fallback}</>;
   return <>{children}</>;
 }
 
-// Get dashboard URL based on user role
-export function getDashboardByRole(role: UserRole): string {
-  switch (role) {
-    case "SUPER_ADMIN": return "/";
-    case "ADMIN":       return "/dashboard/admin";
-    case "OFFICER":     return "/dashboard/officer";
-    case "MANAGER":     return "/dashboard/manager";
-    case "DIRECTOR":    return "/dashboard/director";
-    case "AUDITOR":     return "/dashboard/auditor";
-    case "VENDOR":
-    case "VENDOR_ADMIN":
-    case "VENDOR_SALES":
-    case "VENDOR_FINANCE":
-    case "VENDOR_LOGISTICS": return "/dashboard/vendor";
-    case "REQUESTER":     return "/requisitions";
-    default:            return "/";
-  }
+/** Permission-aware home path — permission-shaped dashboard URLs (not role names). */
+export function getHomePath(
+  role: string | undefined,
+  permissions: string[] | null | undefined,
+  hasPermissionFn?: (p: string) => boolean,
+  roleFamily?: string | null
+): string {
+  const r = (role || "").toUpperCase();
+  if (r === "SUPER_ADMIN") return "/";
+  if (isVendorRole(r, roleFamily)) return "/dashboard/sales";
+
+  const can = (p: string) =>
+    hasPermissionFn ? hasPermissionFn(p) : !!permissions?.includes(p);
+
+  if (can("users:create") && can("settings:update")) return "/dashboard/admin";
+  if (can("analytics:read") && can("po:approve")) return "/dashboard/approvals";
+  if (can("po:approve") && can("requisitions:approve")) return "/dashboard/executive";
+  if (can("audit:read")) return "/dashboard/compliance";
+  if (can("rfq:create") || can("po:create")) return "/dashboard/ops";
+  if (can("requisitions:create") && !can("po:create")) return "/requisitions";
+  if (can("po:read")) return "/procurement";
+  return "/";
 }
 
-// Hook for role-based redirect after login
+/** @deprecated Use getHomePath — kept for call sites that still pass a role only. */
+export function getDashboardByRole(role: UserRole): string {
+  return getHomePath(role, null);
+}
+
 export function useRoleRedirect() {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, permissions, hasPermission, roleFamily } = useAuthStore();
 
   const redirectToDashboard = () => {
     if (user) {
       const userRole = user.role || user.roleName;
-      if (userRole) router.push(getDashboardByRole(userRole));
+      router.push(getHomePath(userRole, permissions, hasPermission, roleFamily));
     }
   };
 
-  return { redirectToDashboard, getDashboardByRole };
+  return { redirectToDashboard, getDashboardByRole, getHomePath };
 }
