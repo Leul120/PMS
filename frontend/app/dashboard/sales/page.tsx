@@ -3,8 +3,8 @@
 import { useState, useEffect } from "react";
 import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
-import { RequireRole } from "@/components/require-role";
-import { useAuthStore } from "@/lib/auth-store";
+import { RequireAccess } from "@/components/require-role";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import { rfqApi, bidApi, poApi, deliveryApi, vendorApi } from "@/lib/api";
 import Link from "next/link";
 import {
@@ -18,7 +18,9 @@ import {
 
 export default function VendorDashboardPage() {
   const user = useAuthStore((state) => state.user);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
   const hasRole = useAuthStore((state) => state.hasRole);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
   const [stats, setStats] = useState({ openRfqs: 0, myBids: 0, myOrders: 0, deliveries: 0 });
   const [recentBids, setRecentBids] = useState<any[]>([]);
   const [vendorProfile, setVendorProfile] = useState<any>(null);
@@ -63,7 +65,7 @@ export default function VendorDashboardPage() {
 
   // Step 2: load dashboard data once we have the vendor profile
   useEffect(() => {
-    if (!hasRole(["ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"])) return;
+    if (!isVendorRole(user?.role || user?.roleName, roleFamily) && !hasPermission("rfq:read")) return;
     if (profileLoading) return;
 
     async function load() {
@@ -141,7 +143,7 @@ export default function VendorDashboardPage() {
   }, [user, hasRole, profileLoading, vendorProfile]);
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"]}>
+    <RequireAccess permission="rfq:read" anyOf={["po:read", "bids:submit"]}>
       <DashboardLayout>
         <div className="space-y-4">
           {/* Header */}
@@ -369,6 +371,6 @@ export default function VendorDashboardPage() {
           onSuccess={() => {}}
         />
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

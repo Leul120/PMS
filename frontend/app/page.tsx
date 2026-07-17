@@ -9,8 +9,8 @@ import { useRouter } from "next/navigation";
 import { useToast } from "@/hooks/use-toast";
 import { analyticsApi, poApi, rfqApi, vendorApi, bidApi, getVendorNameMap } from "@/lib/api";
 import { displayVendorName } from "@/lib/display";
-import { useAuthStore } from "@/lib/auth-store";
-import { getDashboardByRole } from "@/components/require-role";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
+import { getHomePath } from "@/components/require-role";
 import {
   BarChart,
   Bar,
@@ -98,28 +98,36 @@ export default function DashboardPage() {
   const router = useRouter();
   const { toast } = useToast();
   const user = useAuthStore((state) => state.user);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const canCreatePO = hasPermission("po:create");
   const canApprovePO = hasPermission("po:approve");
   const canRejectPO = hasPermission("po:reject");
+  const userRoleUpper = ((user?.role || user?.roleName) || "").toUpperCase();
 
-  // Redirect role-specific users away from the generic dashboard
+  function canUserApproveThisPO(po: { requiredApproverRole?: string | null }) {
+    if (!canApprovePO) return false;
+    if (userRoleUpper === "SUPER_ADMIN") return true;
+    if (!po.requiredApproverRole) return true;
+    return userRoleUpper === String(po.requiredApproverRole).toUpperCase();
+  }
+
+  // Redirect vendor-family users to sales home; audit-only users to auditor home
   useEffect(() => {
     if (!user) return;
     const role = user.role || user.roleName;
-    const vendorRoles = new Set(["VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE"]);
-    if (vendorRoles.has(role) || role === "AUDITOR") {
-      router.replace(getDashboardByRole(role));
+    if (isVendorRole(role, roleFamily) || (hasPermission("audit:read") && !hasPermission("po:create") && !hasPermission("analytics:read"))) {
+      router.replace(getHomePath(role, useAuthStore.getState().permissions, hasPermission, roleFamily));
     }
-  }, [user, router]);
+  }, [user, router, hasPermission, roleFamily]);
 
   useEffect(() => {
     if (!user) return;
     const role = user.role || user.roleName;
-    const vendorRoles = new Set(["VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE"]);
-    if (vendorRoles.has(role) || role === "AUDITOR") return;
+    if (isVendorRole(role, roleFamily)) return;
+    if (hasPermission("audit:read") && !hasPermission("po:create") && !hasPermission("analytics:read")) return;
     loadDashboardData();
-  }, [user]);
+  }, [user, hasPermission]);
 
   // Generate activity feed from POs, RFQs and vendors
   function generateActivities(pos: any[], rfqList: any[], vendorList: any[]): Activity[] {
@@ -164,12 +172,10 @@ export default function DashboardPage() {
   async function loadDashboardData() {
     try {
       setLoading(true);
-      const role = user?.role || user?.roleName;
-      // VENDOR and AUDITOR are redirected away from this page; skip their API calls
-      const canReadVendors = role && ["ADMIN", "OFFICER", "MANAGER", "AUDITOR", "SUPER_ADMIN"].includes(role);
-      const canReadAnalytics = role && ["ADMIN", "OFFICER", "MANAGER", "AUDITOR", "SUPER_ADMIN"].includes(role);
-      const canReadPOs = role && ["ADMIN", "OFFICER", "MANAGER", "AUDITOR", "SUPER_ADMIN"].includes(role);
-      const canReadRFQs = role && ["ADMIN", "OFFICER", "MANAGER", "AUDITOR", "SUPER_ADMIN"].includes(role);
+      const canReadVendors = hasPermission("vendors:read");
+      const canReadAnalytics = hasPermission("analytics:read");
+      const canReadPOs = hasPermission("po:read");
+      const canReadRFQs = hasPermission("rfq:read");
 
       const [overview, vendorList, poList, rfqList, vendorMap] = await Promise.all([
         canReadAnalytics ? analyticsApi.getDashboard().catch(() => null) : Promise.resolve(null),
@@ -439,7 +445,7 @@ export default function DashboardPage() {
                         <p className="text-xs font-medium text-gray-900">${po.totalAmount?.toLocaleString() || 0}</p>
                         <div className="flex gap-1 mt-1">
                           {canRejectPO && <Button size="sm" variant="outline" className="h-6 text-[10px] px-2" onClick={() => handleRejectPO(po.id)}>Reject</Button>}
-                          {canApprovePO && <Button size="sm" className="h-6 text-[10px] px-2" onClick={() => handleApprovePO(po.id)}>Approve</Button>}
+                          {canUserApproveThisPO(po) && <Button size="sm" className="h-6 text-[10px] px-2" onClick={() => handleApprovePO(po.id)}>Approve</Button>}
                         </div>
                       </div>
                     </div>

@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { rfqApi, poApi, requisitionApi, vendorApi, getVendorNameMap } from "@/lib/api";
 import { displayVendorName } from "@/lib/display";
 import { useAuthStore } from "@/lib/auth-store";
@@ -42,6 +42,7 @@ function StatusChip({ status }: { status: string }) {
 export default function DirectorDashboardPage() {
   const { toast } = useToast();
   const hasRole = useAuthStore((state) => state.hasRole);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
 
   const [stats, setStats] = useState({
     pendingPOs: 0,
@@ -57,7 +58,7 @@ export default function DirectorDashboardPage() {
   const [loading, setLoading] = useState(true);
 
   async function loadData() {
-    if (!hasRole(["DIRECTOR", "ADMIN", "SUPER_ADMIN"])) return;
+    if (!hasPermission("po:approve") && !hasPermission("requisitions:approve")) return;
     try {
       setLoading(true);
       const [rfqs, pos, reqs, vendorMap, vendors] = await Promise.all([
@@ -72,9 +73,7 @@ export default function DirectorDashboardPage() {
       const approved = (pos as any[]).filter(
         (po: any) => po.status?.toLowerCase().includes("approved") && !po.status?.toLowerCase().includes("pending")
       );
-      const pendingR = (reqs as any[]).filter((r: any) =>
-        r.status === "PENDING_APPROVAL" && r.currentApprovalLevel === 2
-      );
+      const pendingR = (reqs as any[]).filter((r: any) => r.status === "PENDING_APPROVAL");
       const totalSpend = approved.reduce((s: number, po: any) => s + (Number(po.totalAmount) || 0), 0);
       const openRfqs = (rfqs as any[]).filter((r: any) => r.status?.toUpperCase() === "OPEN").length;
 
@@ -116,7 +115,7 @@ export default function DirectorDashboardPage() {
     }
   }
 
-  useEffect(() => { loadData(); }, [hasRole]);
+  useEffect(() => { loadData(); }, [hasPermission]);
 
   async function handleApprovePO(poId: string, poNumber: string) {
     setActionLoading(`po-${poId}`);
@@ -175,7 +174,7 @@ export default function DirectorDashboardPage() {
   const totalPending = stats.pendingPOs + stats.pendingReqs;
 
   return (
-    <RequireRole allowedRoles={["DIRECTOR", "ADMIN", "SUPER_ADMIN"]}>
+    <RequireAccess permission="po:approve" anyOf={["requisitions:approve"]}>
       <DashboardLayout>
         <div className="space-y-4">
           {/* Header */}
@@ -490,6 +489,6 @@ export default function DirectorDashboardPage() {
           </div>
         </div>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

@@ -5,7 +5,7 @@ import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { rfqApi, vendorApi, poApi, requisitionApi, getVendorNameMap } from "@/lib/api";
 import { displayVendorName } from "@/lib/display";
 import { useAuthStore } from "@/lib/auth-store";
@@ -45,11 +45,16 @@ export default function ManagerDashboardPage() {
   const [reqDialogOpen, setReqDialogOpen] = useState(false);
   const [reqAction, setReqAction] = useState<{ req: any; type: "APPROVED" | "REJECTED" } | null>(null);
   const [reqComments, setReqComments] = useState("");
+  // PO reject dialog (comments)
+  const [poRejectOpen, setPoRejectOpen] = useState(false);
+  const [poRejectTarget, setPoRejectTarget] = useState<{ id: string; poNumber: string } | null>(null);
+  const [poRejectComments, setPoRejectComments] = useState("");
   const { toast } = useToast();
   const hasRole = useAuthStore((state) => state.hasRole);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
 
   async function loadData() {
-    if (!hasRole(["ADMIN", "MANAGER", "SUPER_ADMIN"])) return;
+    if (!hasPermission("po:approve") && !hasPermission("analytics:read")) return;
     try {
       setLoading(true);
       const [rfqs, pos, reqs, vendorMap] = await Promise.all([
@@ -65,9 +70,7 @@ export default function ManagerDashboardPage() {
       );
       const totalSpend = approved.reduce((sum: number, po: any) => sum + (Number(po.totalAmount) || 0), 0);
       const openRfqs = rfqs.filter((r: any) => r.status?.toUpperCase() === "OPEN").length;
-      const pendingReqList = reqs.filter((r: any) =>
-        r.status === "PENDING_APPROVAL" && (r.currentApprovalLevel === 1 || !r.currentApprovalLevel)
-      );
+      const pendingReqList = reqs.filter((r: any) => r.status === "PENDING_APPROVAL");
 
       setStats({
         pendingPOs: pending.length,
@@ -84,6 +87,8 @@ export default function ManagerDashboardPage() {
           vendorName: displayVendorName(po.vendorId, { name: po.vendorName, map: vendorMap, empty: "N/A" }),
           totalAmount: Number(po.totalAmount) || 0,
           status: po.status,
+          currentApprovalLevel: po.currentApprovalLevel ?? 1,
+          requiredApproverRole: po.requiredApproverRole || null,
           createdAt: po.createdAt || po.issueDate,
         }))
       );
@@ -96,6 +101,8 @@ export default function ManagerDashboardPage() {
           estimatedBudget: Number(r.estimatedBudget) || 0,
           justification: r.justification || "",
           status: r.status,
+          currentApprovalLevel: r.currentApprovalLevel ?? 1,
+          requiredApproverRole: r.requiredApproverRole || null,
           createdAt: r.createdAt,
         }))
       );
@@ -106,7 +113,7 @@ export default function ManagerDashboardPage() {
     }
   }
 
-  useEffect(() => { loadData(); }, [hasRole]);
+  useEffect(() => { loadData(); }, [hasPermission]);
 
   async function handleApprovePO(poId: string, poNumber: string) {
     try {
@@ -122,10 +129,19 @@ export default function ManagerDashboardPage() {
   }
 
   async function handleRejectPO(poId: string, poNumber: string) {
+    setPoRejectTarget({ id: poId, poNumber });
+    setPoRejectComments("");
+    setPoRejectOpen(true);
+  }
+
+  async function confirmRejectPO() {
+    if (!poRejectTarget) return;
     try {
-      setActionLoading(`po-${poId}`);
-      await poApi.reject(poId);
-      toast({ title: "Rejected", description: `${poNumber} has been rejected.` });
+      setActionLoading(`po-${poRejectTarget.id}`);
+      await poApi.reject(poRejectTarget.id, { comments: poRejectComments || undefined });
+      toast({ title: "Rejected", description: `${poRejectTarget.poNumber} has been rejected.` });
+      setPoRejectOpen(false);
+      setPoRejectTarget(null);
       loadData();
     } catch (err) {
       toast({ title: "Error", description: err instanceof Error ? err.message : "Failed to reject", variant: "destructive" });
@@ -200,7 +216,7 @@ export default function ManagerDashboardPage() {
   ];
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "MANAGER", "SUPER_ADMIN"]}>
+    <RequireAccess permission="analytics:read" anyOf={["po:approve"]}>
       <DashboardLayout>
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -290,7 +306,9 @@ export default function ManagerDashboardPage() {
                       <TableRow key={po.id} className="hover:bg-gray-50 transition-colors">
                         <TableCell className="py-2.5">
                           <p className="text-xs font-medium font-mono">{po.poNumber}</p>
-                          <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700 mt-0.5">Pending</span>
+                          <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700 mt-0.5">
+                            L{po.currentApprovalLevel ?? 1}{po.requiredApproverRole ? ` · ${po.requiredApproverRole}` : ""}
+                          </span>
                         </TableCell>
                         <TableCell className="text-xs py-2.5 text-gray-700">{po.vendorName}</TableCell>
                         <TableCell className="text-xs font-semibold py-2.5 text-gray-900">${po.totalAmount.toLocaleString()}</TableCell>
@@ -358,6 +376,9 @@ export default function ManagerDashboardPage() {
                       <TableRow key={req.id} className="hover:bg-gray-50 transition-colors">
                         <TableCell className="py-2.5">
                           <p className="text-xs font-medium font-mono">{req.requisitionNumber}</p>
+                          <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700 mt-0.5">
+                            L{req.currentApprovalLevel ?? 1}{req.requiredApproverRole ? ` · ${req.requiredApproverRole}` : ""}
+                          </span>
                           {req.justification && (
                             <p className="text-[10px] text-gray-400 truncate max-w-[140px]" title={req.justification}>{req.justification}</p>
                           )}
@@ -472,7 +493,42 @@ export default function ManagerDashboardPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <Dialog open={poRejectOpen} onOpenChange={setPoRejectOpen}>
+          <DialogContent className="sm:max-w-[440px] rounded">
+            <DialogHeader>
+              <DialogTitle className="text-red-700">Reject Purchase Order</DialogTitle>
+              <DialogDescription className="text-xs">
+                Rejecting {poRejectTarget?.poNumber}. Comments are recorded in approval history.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">
+                Reason for rejection <span className="text-gray-400 font-normal">(optional)</span>
+              </Label>
+              <Textarea
+                value={poRejectComments}
+                onChange={(e) => setPoRejectComments(e.target.value)}
+                placeholder="Reason for rejection..."
+                rows={3}
+                className="text-xs resize-none"
+              />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" size="sm" className="text-xs" onClick={() => setPoRejectOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                className="text-xs bg-red-600 hover:bg-red-700"
+                disabled={actionLoading?.startsWith("po-")}
+                onClick={confirmRejectPO}
+              >
+                {actionLoading?.startsWith("po-") && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Reject
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

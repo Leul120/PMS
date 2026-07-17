@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { poApi, vendorApi, rfqApi, auditApi, authApi, getVendorNameMap, getUserNameMap } from "@/lib/api";
 import { displayUserName, displayVendorName } from "@/lib/display";
 import { useAuthStore } from "@/lib/auth-store";
@@ -28,6 +28,7 @@ function poStatusChip(s: string) {
 
 export default function AuditorDashboardPage() {
   const hasRole = useAuthStore((state) => state.hasRole);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
 
   const [stats, setStats] = useState({
     totalPOs: 0, totalVendors: 0, verifiedVendors: 0,
@@ -42,7 +43,7 @@ export default function AuditorDashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "AUDITOR", "SUPER_ADMIN"])) return;
+    if (!hasPermission("audit:read")) return;
 
     async function load() {
       try {
@@ -156,7 +157,7 @@ export default function AuditorDashboardPage() {
     }
 
     load();
-  }, [hasRole]);
+  }, [hasPermission]);
 
   // ── Filter audit logs ────────────────────────────────────────────────────
   useEffect(() => {
@@ -212,7 +213,7 @@ export default function AuditorDashboardPage() {
   ];
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "AUDITOR", "SUPER_ADMIN"]}>
+    <RequireAccess permission="audit:read" anyOf={[]}>
       <DashboardLayout>
         <div className="space-y-4">
           {/* Header */}
@@ -511,6 +512,6 @@ export default function AuditorDashboardPage() {
           </div>
         </div>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

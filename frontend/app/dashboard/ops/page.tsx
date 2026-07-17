@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { rfqApi, vendorApi, poApi, bidApi, getVendorNameMap, getCategoryNameMap } from "@/lib/api";
 import { displayVendorName } from "@/lib/display";
 import { useAuthStore } from "@/lib/auth-store";
@@ -51,9 +51,10 @@ export default function OfficerDashboardPage() {
   const [pendingPOs, setPendingPOs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const hasRole = useAuthStore((state) => state.hasRole);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "SUPER_ADMIN"])) return;
+    if (!hasPermission("rfq:create") && !hasPermission("po:create")) return;
     async function load() {
       try {
         setLoading(true);
@@ -115,7 +116,7 @@ export default function OfficerDashboardPage() {
       }
     }
     load();
-  }, [hasRole]);
+  }, [hasPermission]);
 
   const statCards = [
     { label: "Open RFQs", value: stats.openRfqs, icon: Gavel, href: "/rfq" },
@@ -125,7 +126,7 @@ export default function OfficerDashboardPage() {
   ];
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "SUPER_ADMIN"]}>
+    <RequireAccess permission="rfq:create" anyOf={["po:create"]}>
       <DashboardLayout>
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -302,6 +303,6 @@ export default function OfficerDashboardPage() {
           </div>
         </div>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

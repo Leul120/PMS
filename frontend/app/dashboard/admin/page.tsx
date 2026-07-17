@@ -37,9 +37,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
-import { useAuthStore, UserRole } from "@/lib/auth-store";
-import { RequireRole } from "@/components/require-role";
-import { adminApi } from "@/lib/api";
+import { useAuthStore, UserRole, formatRoleLabel, isVendorRole } from "@/lib/auth-store";
+import { RequireAccess } from "@/components/require-role";
+import { adminApi, authApi } from "@/lib/api";
 import {
   Plus,
   Search,
@@ -51,10 +51,6 @@ import {
   Key,
   Trash2,
   Loader2,
-  Crown,
-  Briefcase,
-  Eye,
-  Truck
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -69,19 +65,27 @@ interface User {
   registrationDate: string;
 }
 
-const ROLES: { value: UserRole; label: string; icon: React.ReactNode; color: string }[] = [
-  { value: "ADMIN", label: "Administrator", icon: <Crown className="h-4 w-4" />, color: "bg-red-100 text-red-800" },
-  { value: "OFFICER", label: "Procurement Officer", icon: <Briefcase className="h-4 w-4" />, color: "bg-green-100 text-green-800" },
-  { value: "MANAGER", label: "Manager", icon: <Shield className="h-4 w-4" />, color: "bg-blue-100 text-blue-800" },
-  { value: "DIRECTOR", label: "Director", icon: <Crown className="h-4 w-4" />, color: "bg-indigo-100 text-indigo-800" },
-  { value: "AUDITOR", label: "Auditor", icon: <Eye className="h-4 w-4" />, color: "bg-purple-100 text-purple-800" },
-  { value: "VENDOR_ADMIN", label: "Vendor Admin", icon: <Truck className="h-4 w-4" />, color: "bg-orange-100 text-orange-800" },
-  { value: "VENDOR_SALES", label: "Vendor Sales", icon: <Truck className="h-4 w-4" />, color: "bg-amber-100 text-amber-800" },
-  { value: "VENDOR_FINANCE", label: "Vendor Finance", icon: <Truck className="h-4 w-4" />, color: "bg-yellow-100 text-yellow-800" },
+const ROLE_COLORS = [
+  "bg-red-100 text-red-800",
+  "bg-green-100 text-green-800",
+  "bg-blue-100 text-blue-800",
+  "bg-indigo-100 text-indigo-800",
+  "bg-purple-100 text-purple-800",
+  "bg-orange-100 text-orange-800",
+  "bg-amber-100 text-amber-800",
+  "bg-yellow-100 text-yellow-800",
+  "bg-teal-100 text-teal-800",
 ];
+
+function roleColor(role: string) {
+  let hash = 0;
+  for (let i = 0; i < role.length; i++) hash = (hash + role.charCodeAt(i) * (i + 1)) % ROLE_COLORS.length;
+  return ROLE_COLORS[hash];
+}
 
 export default function AdminDashboardPage() {
   const [users, setUsers] = useState<User[]>([]);
+  const [roleOptions, setRoleOptions] = useState<Array<{ roleName: string; roleFamily?: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [actionLoading, setActionLoading] = useState<number | null>(null);
@@ -95,9 +99,10 @@ export default function AdminDashboardPage() {
   const { toast } = useToast();
   const router = useRouter();
   const hasRole = useAuthStore((state) => state.hasRole);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
 
   const loadUsers = async () => {
-    if (!hasRole(["ADMIN", "SUPER_ADMIN"])) return;
+    if (!hasPermission("users:create") && !hasPermission("settings:update")) return;
     try {
       setLoading(true);
       const data = await adminApi.getAllUsersList();
@@ -120,7 +125,10 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     loadUsers();
-  }, [hasRole]);
+    authApi.getTenantRolesRbac()
+      .then((resp) => setRoleOptions(resp.roles || []))
+      .catch(() => setRoleOptions([]));
+  }, [hasPermission]);
 
   const handleAssignRole = async (userId: number, roleName: string, userName: string) => {
     try {
@@ -213,7 +221,7 @@ export default function AdminDashboardPage() {
   const filtered = users.filter(u => u.fullName.toLowerCase().includes(search.toLowerCase()) || u.email.toLowerCase().includes(search.toLowerCase()));
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "SUPER_ADMIN"]}>
+    <RequireAccess permission="users:create" anyOf={["settings:update"]}>
       <DashboardLayout>
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -228,11 +236,13 @@ export default function AdminDashboardPage() {
           </div>
 
           <div className="grid grid-cols-3 md:grid-cols-6 divide-x divide-gray-200 border border-gray-200 rounded">
-            {ROLES.map(r => {
-              const count = users.filter(u => u.roleName === r.value).length;
+            {(roleOptions.length > 0 ? roleOptions : Array.from(new Set(users.map((u) => u.roleName))).map((roleName) => ({ roleName }))).map((r) => {
+              const count = users.filter((u) => u.roleName === r.roleName).length;
               return (
-                <div key={r.value} className="px-4 py-3">
-                  <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wide">{r.label}</p>
+                <div key={r.roleName} className="px-4 py-3">
+                  <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wide">
+                    {formatRoleLabel(r.roleName)}
+                  </p>
                   {loading ? <div className="h-5 w-8 bg-gray-100 rounded animate-pulse mt-1" /> : <p className="text-xl font-semibold text-gray-900 mt-1">{count}</p>}
                 </div>
               );
@@ -292,8 +302,8 @@ export default function AdminDashboardPage() {
                           </div>
                         </TableCell>
                         <TableCell className="py-2.5">
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium ${ROLES.find(r => r.value === u.roleName)?.color}`}>
-                            {ROLES.find(r => r.value === u.roleName)?.label || u.roleName}
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium ${roleColor(u.roleName)}`}>
+                            {formatRoleLabel(u.roleName)}
                           </span>
                         </TableCell>
                         <TableCell className="py-2.5">
@@ -317,9 +327,10 @@ export default function AdminDashboardPage() {
                             <DropdownMenuContent align="end" className="text-xs">
                               <DropdownMenuLabel className="text-xs">Manage User</DropdownMenuLabel>
                               <DropdownMenuSeparator />
-                              {ROLES.filter(r => r.value !== u.roleName).map(r => (
-                                <DropdownMenuItem key={r.value} className="text-xs" onClick={() => handleAssignRole(u.userId, r.value, u.fullName)} disabled={actionLoading === u.userId}>
-                                  <Shield className="mr-2 h-3.5 w-3.5" />Make {r.label}
+                              {roleOptions.filter(r => r.roleName !== u.roleName).map(r => (
+                                <DropdownMenuItem key={r.roleName} className="text-xs" onClick={() => handleAssignRole(u.userId, r.roleName, u.fullName)} disabled={actionLoading === u.userId}>
+                                  <Shield className="mr-2 h-3.5 w-3.5" />Make {formatRoleLabel(r.roleName)}
+                                  {isVendorRole(r.roleName, r.roleFamily) ? " (vendor)" : ""}
                                 </DropdownMenuItem>
                               ))}
                               <DropdownMenuSeparator />
@@ -400,6 +411,6 @@ export default function AdminDashboardPage() {
           </DialogContent>
         </Dialog>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

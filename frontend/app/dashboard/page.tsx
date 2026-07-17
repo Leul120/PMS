@@ -3,12 +3,15 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/lib/auth-store";
-import { getDashboardByRole } from "@/components/require-role";
+import { getHomePath } from "@/components/require-role";
 
 export default function DashboardRedirect() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const permissions = useAuthStore((state) => state.permissions);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -16,8 +19,8 @@ export default function DashboardRedirect() {
       return;
     }
     const role = user?.role || user?.roleName;
-    router.replace(role ? getDashboardByRole(role) : "/");
-  }, [isAuthenticated, user, router]);
+    router.replace(getHomePath(role, permissions, hasPermission, roleFamily));
+  }, [isAuthenticated, user, router, permissions, hasPermission, roleFamily]);
 
   return null;
 }
