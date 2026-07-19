@@ -13,32 +13,27 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { useAuthStore } from "@/lib/auth-store";
+import { useAuthStore, formatRoleLabel, isVendorRole } from "@/lib/auth-store";
 import { authApi } from "@/lib/api";
-import { RequireRole } from "@/components/require-role";
-import { Building2, UserPlus, Loader2, Mail, Phone, Shield, Briefcase } from "lucide-react";
+import { RequireAccess } from "@/components/require-role";
+import { Building2, UserPlus, Loader2, Shield } from "lucide-react";
 
-const ROLE_LABELS: Record<string, string> = {
-  VENDOR_ADMIN: "Admin",
-  VENDOR_SALES: "Sales Rep",
-  VENDOR_LOGISTICS: "Logistics",
-  VENDOR_FINANCE: "Finance",
-  MANAGER: "Manager",
-  OFFICER: "Officer",
-  ADMIN: "Administrator",
-};
+const ROLE_COLORS = [
+  "bg-orange-100 text-orange-800",
+  "bg-amber-100 text-amber-800",
+  "bg-teal-100 text-teal-800",
+  "bg-yellow-100 text-yellow-800",
+  "bg-blue-100 text-blue-800",
+  "bg-indigo-100 text-indigo-800",
+];
 
-const ROLE_COLORS: Record<string, string> = {
-  VENDOR_ADMIN: "bg-orange-100 text-orange-800",
-  VENDOR_SALES: "bg-amber-100 text-amber-800",
-  VENDOR_LOGISTICS: "bg-teal-100 text-teal-800",
-  VENDOR_FINANCE: "bg-yellow-100 text-yellow-800",
-  MANAGER: "bg-blue-100 text-blue-800",
-  OFFICER: "bg-indigo-100 text-indigo-800",
-  ADMIN: "bg-purple-100 text-purple-800",
-};
+function roleColor(role: string) {
+  let hash = 0;
+  for (let i = 0; i < role.length; i++) hash = (hash + role.charCodeAt(i) * (i + 1)) % ROLE_COLORS.length;
+  return ROLE_COLORS[hash];
+}
 
-const EMPTY_INVITE = { fullName: "", email: "", roleName: "VENDOR_SALES", phoneNumber: "" };
+const EMPTY_INVITE = { fullName: "", email: "", roleName: "", phoneNumber: "" };
 
 export default function CompanyPage() {
   const { toast } = useToast();
@@ -51,9 +46,22 @@ export default function CompanyPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_INVITE });
   const [submitting, setSubmitting] = useState(false);
+  const [vendorRoles, setVendorRoles] = useState<Array<{ roleName: string; roleFamily?: string }>>([]);
 
   useEffect(() => {
     loadMembers();
+    authApi.getTenantRolesRbac()
+      .then((resp) => {
+        const vendor = (resp.roles || []).filter((r) =>
+          isVendorRole(r.roleName, r.roleFamily)
+        );
+        setVendorRoles(vendor);
+        setForm((prev) => ({
+          ...prev,
+          roleName: prev.roleName || vendor[0]?.roleName || "",
+        }));
+      })
+      .catch(() => setVendorRoles([]));
   }, []);
 
   async function loadMembers() {
@@ -75,6 +83,10 @@ export default function CompanyPage() {
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.roleName || form.roleName === "__none__") {
+      toast({ title: "Select a role", variant: "destructive" });
+      return;
+    }
     setSubmitting(true);
     try {
       await authApi.inviteTeamMember({
@@ -106,7 +118,7 @@ export default function CompanyPage() {
       setForm((prev) => ({ ...prev, [field]: e.target.value }));
 
   return (
-    <RequireRole allowedRoles={["VENDOR_ADMIN", "SUPER_ADMIN"]}>
+    <RequireAccess permission="vendors:update">
       <DashboardLayout>
         <div className="p-6 max-w-3xl space-y-6">
           {/* Header */}
@@ -180,8 +192,8 @@ export default function CompanyPage() {
                         <p className="text-xs font-medium text-gray-900 truncate">{m.fullName || "—"}</p>
                         <p className="text-[10px] text-gray-400 truncate">{m.email}</p>
                       </div>
-                      <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${ROLE_COLORS[role] || "bg-gray-100 text-gray-600"}`}>
-                        {ROLE_LABELS[role] || role}
+                      <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${roleColor(role)}`}>
+                        {formatRoleLabel(role)}
                       </span>
                       {m.accountLocked && (
                         <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-red-50 text-red-600">
@@ -213,29 +225,29 @@ export default function CompanyPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="inv-role" className="text-xs">Role</Label>
-                <Select value={form.roleName} onValueChange={(v) => setForm((p) => ({ ...p, roleName: v }))}>
+                <Select
+                  value={form.roleName}
+                  onValueChange={(v) => setForm((p) => ({ ...p, roleName: v }))}
+                  required
+                >
                   <SelectTrigger className="h-8 text-xs">
-                    <SelectValue />
+                    <SelectValue placeholder={vendorRoles.length ? "Select role" : "No vendor roles"} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="VENDOR_SALES">
-                      <div className="flex items-center gap-2">
-                        <Briefcase className="h-3.5 w-3.5 text-amber-500" />
-                        <div>
-                          <p className="text-xs font-medium">Sales Representative</p>
-                          <p className="text-[10px] text-gray-400">View RFQs, submit bids</p>
-                        </div>
-                      </div>
-                    </SelectItem>
-                    <SelectItem value="VENDOR_FINANCE">
-                      <div className="flex items-center gap-2">
-                        <Shield className="h-3.5 w-3.5 text-yellow-500" />
-                        <div>
-                          <p className="text-xs font-medium">Finance / Invoicing</p>
-                          <p className="text-[10px] text-gray-400">Submit invoices, record deliveries</p>
-                        </div>
-                      </div>
-                    </SelectItem>
+                    {vendorRoles.length === 0 ? (
+                      <SelectItem value="__none__" disabled className="text-xs">
+                        No vendor-family roles configured
+                      </SelectItem>
+                    ) : (
+                      vendorRoles.map((r) => (
+                        <SelectItem key={r.roleName} value={r.roleName}>
+                          <div className="flex items-center gap-2">
+                            <Shield className="h-3.5 w-3.5 text-amber-500" />
+                            <p className="text-xs font-medium">{formatRoleLabel(r.roleName)}</p>
+                          </div>
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -259,6 +271,6 @@ export default function CompanyPage() {
           </DialogContent>
         </Dialog>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

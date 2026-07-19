@@ -11,8 +11,8 @@ import { Label } from "@/components/ui/label";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { adminApi, superAdminApi } from "@/lib/api";
-import { useAuthStore, isBuyerRole } from "@/lib/auth-store";
+import { adminApi, superAdminApi, authApi } from "@/lib/api";
+import { useAuthStore, isBuyerRole, isVendorRole } from "@/lib/auth-store";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Copy, Check, KeyRound, Mail } from "lucide-react";
 
@@ -28,7 +28,7 @@ const EMPTY_FORM = {
   email: "",
   password: "",
   phoneNumber: "",
-  roleName: "OFFICER",
+  roleName: "",
   supplierRoleName: "",
   tenantId: "",
 };
@@ -57,6 +57,7 @@ export function UserDialog({ open, onOpenChange, onSuccess }: UserDialogProps) {
   const [loadingTenants, setLoadingTenants] = useState(false);
   const [createdCreds, setCreatedCreds] = useState<CreatedCreds | null>(null);
   const [copied, setCopied] = useState(false);
+  const [roleOptions, setRoleOptions] = useState<Array<{ roleName: string; roleFamily?: string }>>([]);
 
   useEffect(() => {
     if (!open || !isSuperAdmin) return;
@@ -66,6 +67,20 @@ export function UserDialog({ open, onOpenChange, onSuccess }: UserDialogProps) {
       .catch(() => setTenants([]))
       .finally(() => setLoadingTenants(false));
   }, [open, isSuperAdmin]);
+
+  useEffect(() => {
+    if (!open) return;
+    authApi.getTenantRolesRbac()
+      .then((resp) => {
+        const roles = resp.roles || [];
+        setRoleOptions(roles);
+        setForm((prev) => ({
+          ...prev,
+          roleName: prev.roleName || roles[0]?.roleName || "",
+        }));
+      })
+      .catch(() => setRoleOptions([]));
+  }, [open]);
 
   useEffect(() => {
     if (open) {
@@ -283,15 +298,15 @@ export function UserDialog({ open, onOpenChange, onSuccess }: UserDialogProps) {
                   <SelectValue placeholder="Select role" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="ADMIN">Administrator</SelectItem>
-                  <SelectItem value="OFFICER">Procurement Officer</SelectItem>
-                  <SelectItem value="MANAGER">Manager</SelectItem>
-                  <SelectItem value="AUDITOR">Auditor</SelectItem>
-                  <SelectItem value="DIRECTOR">Director</SelectItem>
-                  <SelectItem value="VENDOR_ADMIN">Vendor Admin</SelectItem>
-                  <SelectItem value="VENDOR_SALES">Vendor — Sales Rep</SelectItem>
-                  <SelectItem value="VENDOR_FINANCE">Vendor — Finance</SelectItem>
-                  <SelectItem value="VENDOR_LOGISTICS">Vendor — Logistics</SelectItem>
+                  {roleOptions.length === 0 ? (
+                    <SelectItem value="__none__" disabled>No roles — create one in Settings</SelectItem>
+                  ) : (
+                    roleOptions.map((role) => (
+                      <SelectItem key={role.roleName} value={role.roleName}>
+                        {role.roleName.replace(/_/g, " ")}
+                      </SelectItem>
+                    ))
+                  )}
                 </SelectContent>
               </Select>
             </div>
@@ -314,10 +329,13 @@ export function UserDialog({ open, onOpenChange, onSuccess }: UserDialogProps) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__none__">No sales access</SelectItem>
-                  <SelectItem value="VENDOR_ADMIN">Supplier Admin</SelectItem>
-                  <SelectItem value="VENDOR_SALES">Sales</SelectItem>
-                  <SelectItem value="VENDOR_LOGISTICS">Logistics</SelectItem>
-                  <SelectItem value="VENDOR_FINANCE">Finance</SelectItem>
+                  {roleOptions
+                    .filter((r) => isVendorRole(r.roleName, r.roleFamily))
+                    .map((role) => (
+                      <SelectItem key={role.roleName} value={role.roleName}>
+                        {role.roleName.replace(/_/g, " ")}
+                      </SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>

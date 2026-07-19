@@ -9,36 +9,25 @@ import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
-import { useAuthStore } from "@/lib/auth-store";
+import { useAuthStore, formatRoleLabel } from "@/lib/auth-store";
 import { authApi } from "@/lib/api";
-import { RequireRole } from "@/components/require-role";
+import { RequireAuth } from "@/components/require-role";
 import { Eye, EyeOff, Save, Loader2, User, Mail, Phone, Shield } from "lucide-react";
 
-const ROLE_LABELS: Record<string, string> = {
-  ADMIN: "Administrator",
-  OFFICER: "Procurement Officer",
-  MANAGER: "Manager",
-  AUDITOR: "Auditor",
-  VENDOR: "Vendor",
-  VENDOR_ADMIN: "Vendor Admin",
-  VENDOR_SALES: "Sales Representative",
-  VENDOR_FINANCE: "Finance / Invoicing",
-  DIRECTOR: "Director",
-  SUPER_ADMIN: "Super Administrator",
-};
+const ROLE_COLORS = [
+  "bg-emerald-100 text-emerald-800",
+  "bg-sky-100 text-sky-800",
+  "bg-violet-100 text-violet-800",
+  "bg-amber-100 text-amber-800",
+  "bg-slate-100 text-slate-800",
+  "bg-teal-100 text-teal-800",
+];
 
-const ROLE_COLORS: Record<string, string> = {
-  ADMIN: "bg-red-100 text-red-800",
-  OFFICER: "bg-green-100 text-green-800",
-  MANAGER: "bg-blue-100 text-blue-800",
-  AUDITOR: "bg-purple-100 text-purple-800",
-  VENDOR: "bg-orange-100 text-orange-800",
-  VENDOR_ADMIN: "bg-orange-100 text-orange-800",
-  VENDOR_SALES: "bg-amber-100 text-amber-800",
-  VENDOR_FINANCE: "bg-yellow-100 text-yellow-800",
-  DIRECTOR: "bg-indigo-100 text-indigo-800",
-  SUPER_ADMIN: "bg-rose-100 text-rose-800",
-};
+function roleColor(role: string) {
+  let hash = 0;
+  for (let i = 0; i < role.length; i++) hash = (hash + role.charCodeAt(i) * (i + 1)) % ROLE_COLORS.length;
+  return ROLE_COLORS[hash];
+}
 
 export default function ProfilePage() {
   const { user, setAuth, token } = useAuthStore();
@@ -135,7 +124,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"]}>
+    <RequireAuth>
       <DashboardLayout>
         <div className="space-y-4 max-w-2xl">
           <div>
@@ -164,9 +153,9 @@ export default function ProfilePage() {
                     {firstName} {lastName}
                   </p>
                   <p className="text-xs text-gray-500">{user?.email}</p>
-                  <span className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded text-[10px] font-medium ${ROLE_COLORS[role] || "bg-gray-100 text-gray-700"}`}>
+                  <span className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded text-[10px] font-medium ${roleColor(role)}`}>
                     <Shield className="h-2.5 w-2.5" />
-                    {ROLE_LABELS[role] || role}
+                    {formatRoleLabel(role)}
                   </span>
                 </div>
               </div>
@@ -312,6 +301,6 @@ export default function ProfilePage() {
           </div>
         </div>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAuth>
   );
 }

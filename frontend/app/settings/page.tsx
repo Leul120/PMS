@@ -12,9 +12,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { settingsApi, authApi } from "@/lib/api";
-import { RequireRole } from "@/components/require-role";
-import { useAuthStore } from "@/lib/auth-store";
-import { Loader2, Save, Bell, Shield, Building2, Users, CreditCard, Globe, TrendingUp, AlertTriangle } from "lucide-react";
+import { RequireAuth } from "@/components/require-role";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
+import { RbacSettingsPanel } from "@/components/rbac-settings-panel";
+import { WorkflowSettingsPanel } from "@/components/workflow-settings-panel";
+import { DelegationSettingsPanel } from "@/components/delegation-settings-panel";
+import { PolicySettingsPanel } from "@/components/policy-settings-panel";
+import { MatchTolerancePanel } from "@/components/match-tolerance-panel";
+import { Loader2, Save, Bell, Shield, Building2, CreditCard, Globe, AlertTriangle } from "lucide-react";
 
 export default function SettingsPage() {
   const { toast } = useToast();
@@ -25,10 +30,23 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const user = useAuthStore((state) => state.user);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const canUpdateSettings = hasPermission("settings:update");
-  const hasRole = useAuthStore((state) => state.hasRole);
-  const isVendor = hasRole(["VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE"]);
+  const canManageWorkflows = hasPermission("workflows:manage");
+  const isVendor = isVendorRole(user?.role || user?.roleName, roleFamily);
+  const canManageRbac = hasPermission("workflows:manage");
+  const canViewPolicies = hasPermission("policies:read") || hasPermission("policies:manage");
+  const canViewMatchTol = hasPermission("settings:read") || hasPermission("settings:update")
+    || hasPermission("three-way-match:validate");
+  const visibleTabCount =
+    (isVendor ? 0 : 4) + // general, notifications, integrations, billing
+    2 + // security, organisation
+    (canUpdateSettings ? 1 : 0) +
+    (canManageRbac ? 1 : 0) +
+    (canManageWorkflows ? 1 : 0) +
+    (canViewPolicies ? 1 : 0) +
+    (canViewMatchTol ? 1 : 0);
 
   // Org settings
   const [orgName, setOrgName] = useState("");
@@ -232,7 +250,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"]}>
+    <RequireAuth>
     <DashboardLayout>
       <div className="space-y-4">
         <div className="flex items-center justify-between">
@@ -249,7 +267,13 @@ export default function SettingsPage() {
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
-          <TabsList className={`grid w-full ${canUpdateSettings ? "grid-cols-7 lg:w-[700px]" : "grid-cols-6 lg:w-[600px]"}`}>
+          <TabsList
+            className="grid w-full"
+            style={{
+              gridTemplateColumns: `repeat(${visibleTabCount}, minmax(0, 1fr))`,
+              maxWidth: `${visibleTabCount * 100}px`,
+            }}
+          >
             {!isVendor && <TabsTrigger value="general">General</TabsTrigger>}
             {!isVendor && <TabsTrigger value="notifications">Notifications</TabsTrigger>}
             <TabsTrigger value="security">Security</TabsTrigger>
@@ -257,6 +281,10 @@ export default function SettingsPage() {
             {!isVendor && <TabsTrigger value="integrations">Integrations</TabsTrigger>}
             {!isVendor && <TabsTrigger value="billing">Billing</TabsTrigger>}
             {canUpdateSettings && <TabsTrigger value="scoring">Scoring</TabsTrigger>}
+            {canManageRbac && <TabsTrigger value="rbac">Roles & Permissions</TabsTrigger>}
+            {canManageWorkflows && <TabsTrigger value="workflows">Approval Workflows</TabsTrigger>}
+            {canViewPolicies && <TabsTrigger value="policies">Policies</TabsTrigger>}
+            {canViewMatchTol && <TabsTrigger value="match">Match Tolerances</TabsTrigger>}
           </TabsList>
           <TabsContent value="general" className="space-y-3">
             <div className="border border-gray-200 rounded overflow-hidden">
@@ -588,6 +616,31 @@ export default function SettingsPage() {
             </div>
           </TabsContent>
 
+          {canManageRbac && (
+            <TabsContent value="rbac" className="space-y-3">
+              <RbacSettingsPanel />
+            </TabsContent>
+          )}
+
+          {canManageWorkflows && (
+            <TabsContent value="workflows" className="space-y-3">
+              <WorkflowSettingsPanel />
+              <DelegationSettingsPanel />
+            </TabsContent>
+          )}
+
+          {canViewPolicies && (
+            <TabsContent value="policies" className="space-y-3">
+              <PolicySettingsPanel />
+            </TabsContent>
+          )}
+
+          {canViewMatchTol && (
+            <TabsContent value="match" className="space-y-3">
+              <MatchTolerancePanel />
+            </TabsContent>
+          )}
+
           {/* Scoring Weights — Admin only */}
           {canUpdateSettings && (
             <TabsContent value="scoring" className="space-y-3">
@@ -651,6 +704,6 @@ export default function SettingsPage() {
         </Tabs>
       </div>
     </DashboardLayout>
-    </RequireRole>
+    </RequireAuth>
   );
 }

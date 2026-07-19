@@ -21,13 +21,12 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { authApi, adminApi, superAdminApi } from "@/lib/api";
-import { isBuyerRole } from "@/lib/auth-store";
+import { isBuyerRole, isVendorRole, useAuthStore, formatRoleLabel } from "@/lib/auth-store";
 import { displayTenantName } from "@/lib/display";
 import { useToast } from "@/hooks/use-toast";
 import { UserDialog } from "./user-dialog";
 import { PaginationControls } from "@/components/ui/pagination-controls";
-import { RequireRole } from "@/components/require-role";
-import { useAuthStore } from "@/lib/auth-store";
+import { RequireAccess } from "@/components/require-role";
 import {
   Plus, Search, MoreHorizontal, Mail, Loader2, AlertTriangle,
   Users, UserCheck, Shield, UserX, Download, ChevronDown, ChevronRight,
@@ -48,26 +47,9 @@ interface FlatUser {
   tenantName?: string;
 }
 
-// ── Role options ──────────────────────────────────────────────────────────────
-const ROLE_OPTIONS = [
-  { value: "ADMIN",    label: "Administrator" },
-  { value: "OFFICER",  label: "Procurement Officer" },
-  { value: "MANAGER",  label: "Manager" },
-  { value: "AUDITOR",  label: "Auditor" },
-  { value: "VENDOR_ADMIN",   label: "Vendor Admin" },
-  { value: "VENDOR_SALES",  label: "Vendor Sales" },
-  { value: "VENDOR_FINANCE", label: "Vendor Finance" },
-  { value: "VENDOR_LOGISTICS", label: "Vendor Logistics" },
-  { value: "DIRECTOR", label: "Director" },
-];
-
-const SUPPLIER_ROLE_OPTIONS = [
-  { value: "", label: "No sales access" },
-  { value: "VENDOR_ADMIN", label: "Supplier Admin" },
-  { value: "VENDOR_SALES", label: "Sales" },
-  { value: "VENDOR_LOGISTICS", label: "Logistics" },
-  { value: "VENDOR_FINANCE", label: "Finance" },
-];
+function roleLabel(role: string) {
+  return formatRoleLabel(role);
+}
 
 // ── Tenant section (super admin grouped view) ─────────────────────────────────
 function TenantSection({
@@ -250,6 +232,13 @@ export default function UsersPage() {
   const [confirmToggle, setConfirmToggle] = useState<FlatUser | null>(null);
   const [toggling, setToggling] = useState(false);
   const [detailUser, setDetailUser] = useState<FlatUser | null>(null);
+  const [roleOptions, setRoleOptions] = useState<Array<{ roleName: string; roleFamily?: string }>>([]);
+
+  useEffect(() => {
+    authApi.getTenantRolesRbac()
+      .then((resp) => setRoleOptions(resp.roles || []))
+      .catch(() => setRoleOptions([]));
+  }, []);
 
   const mapUser = useCallback((u: any): FlatUser => ({
     id: String(u.userId || u.id),
@@ -635,7 +624,7 @@ export default function UsersPage() {
 
   // ── Render ───────────────────────────────────────────────────────────────────
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"]}>
+    <RequireAccess permission="users:read">
       <DashboardLayout>
         <div className="space-y-4">
 
@@ -790,8 +779,10 @@ export default function UsersPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {ROLE_OPTIONS.map((r) => (
-                      <SelectItem key={r.value} value={r.value} className="text-xs">{r.label}</SelectItem>
+                    {roleOptions.map((role) => (
+                      <SelectItem key={role.roleName} value={role.roleName} className="text-xs">
+                        {roleLabel(role.roleName)}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -804,11 +795,14 @@ export default function UsersPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {SUPPLIER_ROLE_OPTIONS.map((r) => (
-                        <SelectItem key={r.value || "__none__"} value={r.value || "__none__"} className="text-xs">
-                          {r.label}
-                        </SelectItem>
-                      ))}
+                      <SelectItem value="__none__" className="text-xs">No sales access</SelectItem>
+                      {roleOptions
+                        .filter((r) => isVendorRole(r.roleName, r.roleFamily))
+                        .map((role) => (
+                          <SelectItem key={role.roleName} value={role.roleName} className="text-xs">
+                            {roleLabel(role.roleName)}
+                          </SelectItem>
+                        ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -895,6 +889,6 @@ export default function UsersPage() {
         </Dialog>
 
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }
