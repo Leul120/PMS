@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import Link from "next/link";
 import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,9 +34,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
+import { ColumnCustomizer } from "@/components/column-customizer";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
+import { useTableColumns } from "@/hooks/use-table-columns";
 import { useAuthStore } from "@/lib/auth-store";
+import { CATALOG_COLUMNS } from "@/lib/inventory-table-columns";
 import {
   Package,
   AlertTriangle,
@@ -49,18 +53,31 @@ import {
   Filter,
   X,
   ArrowUpDown,
+  Download,
+  Upload,
 } from "lucide-react";
 
 interface InventoryItem {
   id: string;
   name: string;
   sku: string;
+  barcode?: string | null;
+  description?: string;
   category: string;
   quantity: number;
+  reserved: number;
+  available: number;
+  onOrder?: number;
+  projected?: number;
   minStock: number;
   maxStock: number;
+  reorderPoint?: number | null;
+  reorderQuantity?: number | null;
   unit: string;
   location: string;
+  locationId?: number | null;
+  itemType: string;
+  trackingMode: string;
   status: "normal" | "low" | "critical";
   lastUpdated: string;
   updatedAt?: string;
@@ -70,17 +87,32 @@ type StockStatusFilter = InventoryStockStatusFilter;
 type SortOption = InventorySortOption;
 
 function mapInventoryItem(item: any): InventoryItem {
+  const reserved = item.reservedQuantity ?? item.reserved ?? 0;
+  const available =
+    typeof item.available === "number" ? item.available : (item.quantity ?? 0) - reserved;
   return {
     id: String(item.id),
     name: item.name,
     sku: item.itemCode,
+    barcode: item.barcode || null,
+    description: item.description || "",
     category: item.category || "Uncategorized",
     quantity: item.quantity,
+    reserved,
+    available,
+    onOrder: item.onOrderQuantity ?? item.onOrder ?? 0,
+    projected: item.projectedAvailable ?? item.projected
+      ?? available + (item.onOrderQuantity ?? item.onOrder ?? 0),
     minStock: item.minStock,
     maxStock: item.maxStock,
+    reorderPoint: item.reorderPoint ?? null,
+    reorderQuantity: item.reorderQuantity ?? null,
     unit: item.unit || "pcs",
     location: item.location || "Main Warehouse",
-    status: item.status || "normal",
+    locationId: item.locationId ?? null,
+    itemType: item.itemType || "STOCK",
+    trackingMode: item.trackingMode || "NONE",
+    status: item.status || (available <= 0 ? "critical" : available <= item.minStock ? "low" : "normal"),
     lastUpdated: item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : "—",
     updatedAt: item.updatedAt,
   };
@@ -98,9 +130,15 @@ export default function InventoryPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editItem, setEditItem] = useState<InventoryItem | null>(null);
   const [adjustDialogOpen, setAdjustDialogOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
   const [adjustQuantity, setAdjustQuantity] = useState(0);
+  const [adjustReason, setAdjustReason] = useState("");
+  const [adjustNotes, setAdjustNotes] = useState("");
+  const [adjustLocationId, setAdjustLocationId] = useState("");
+  const [reasonCodes, setReasonCodes] = useState<any[]>([]);
+  const [adjustLocations, setAdjustLocations] = useState<any[]>([]);
   const [detailItem, setDetailItem] = useState<InventoryItem | null>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -120,13 +158,24 @@ export default function InventoryPage() {
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
   const [locationOptions, setLocationOptions] = useState<string[]>([]);
   const [adjustItems, setAdjustItems] = useState<InventoryItem[]>([]);
+  const [csvBusy, setCsvBusy] = useState(false);
+  const importFileRef = useRef<HTMLInputElement>(null);
 
   const { toast } = useToast();
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const hasRole = useAuthStore((state) => state.hasRole);
-  const canAccess = hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"]);
-  const canUpdateInventory = hasPermission("inventory:update");
+  const canAccess = hasPermission("inventory:read");
+  const canUpdateInventory =
+    hasPermission("inventory:update")
+    || hasPermission("inventory:adjust")
+    || hasPermission("inventory:approve");
   const canReorder = hasPermission("requisitions:create");
+
+  const catalogCols = useTableColumns("catalog", CATALOG_COLUMNS);
+  const tableColSpan = Math.max(
+    catalogCols.columns.filter((c) => c.id !== "actions" || canReorder).length,
+    1
+  );
 
   const hasActiveFilters =
     categoryFilter !== "ALL" ||
@@ -201,18 +250,101 @@ export default function InventoryPage() {
       return;
     }
     try {
-      await inventoryApi.adjustStock(selectedItem.id, adjustQuantity);
+      await inventoryApi.adjustStock(selectedItem.id, adjustQuantity, {
+        reasonCode: adjustReason || undefined,
+        notes: adjustNotes || undefined,
+        locationId: adjustLocationId ? Number(adjustLocationId) : undefined,
+      });
       toast({ title: "Stock Adjusted", description: `${selectedItem.name} quantity changed by ${adjustQuantity}` });
       await refreshAll(currentPage);
       setAdjustDialogOpen(false);
       setSelectedItem(null);
       setAdjustQuantity(0);
+      setAdjustReason("");
+      setAdjustNotes("");
+      setAdjustLocationId("");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to adjust stock";
+      if (msg.includes("PENDING_APPROVAL")) {
+        toast({ title: "Pending Approval", description: "Adjustment queued for approver review. Check Inventory Ops → Approvals." });
+        setAdjustDialogOpen(false);
+        setSelectedItem(null);
+        setAdjustQuantity(0);
+        setAdjustReason("");
+        setAdjustNotes("");
+        setAdjustLocationId("");
+      } else {
+        toast({ title: "Error", description: msg, variant: "destructive" });
+      }
+    }
+  }
+
+  async function handleExportCsv() {
+    try {
+      setCsvBusy(true);
+      const blob = await inventoryApi.exportCsv();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `inventory-export-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast({ title: "Export ready", description: "Catalog CSV downloaded." });
     } catch (err) {
       toast({
-        title: "Error",
-        description: err instanceof Error ? err.message : "Failed to adjust stock",
-        variant: "destructive"
+        title: "Export failed",
+        description: err instanceof Error ? err.message : "Could not export",
+        variant: "destructive",
       });
+    } finally {
+      setCsvBusy(false);
+    }
+  }
+
+  async function handleDownloadTemplate() {
+    try {
+      setCsvBusy(true);
+      const blob = await inventoryApi.downloadImportTemplate();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "inventory-import-template.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast({
+        title: "Template failed",
+        description: err instanceof Error ? err.message : "Could not download template",
+        variant: "destructive",
+      });
+    } finally {
+      setCsvBusy(false);
+    }
+  }
+
+  async function handleImportFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      setCsvBusy(true);
+      const result = await inventoryApi.importCsv(file);
+      const errPreview =
+        result.errors?.length > 0
+          ? ` ${result.errors.slice(0, 3).join("; ")}${result.errors.length > 3 ? "…" : ""}`
+          : "";
+      toast({
+        title: "Import complete",
+        description: `Created ${result.created}, updated ${result.updated}, skipped ${result.skipped}.${errPreview}`,
+      });
+      await refreshAll(currentPage);
+    } catch (err) {
+      toast({
+        title: "Import failed",
+        description: err instanceof Error ? err.message : "Could not import",
+        variant: "destructive",
+      });
+    } finally {
+      setCsvBusy(false);
+      if (importFileRef.current) importFileRef.current.value = "";
     }
   }
 
@@ -231,6 +363,7 @@ export default function InventoryPage() {
         estimatedBudget,
         items: [{
           itemName: reorderItem.name,
+          itemCode: reorderItem.sku || undefined,
           description: `SKU: ${reorderItem.sku || "N/A"} | Category: ${reorderItem.category}`,
           quantity: qty,
           unit: reorderItem.unit,
@@ -276,6 +409,12 @@ export default function InventoryPage() {
     inventoryApi.getAllList()
       .then((items) => setAdjustItems((items as any[]).map(mapInventoryItem)))
       .catch(() => setAdjustItems([]));
+    inventoryApi.listReasonCodes()
+      .then((codes) => setReasonCodes(Array.isArray(codes) ? codes : []))
+      .catch(() => setReasonCodes([]));
+    inventoryApi.listLocations(true)
+      .then((locs) => setAdjustLocations(Array.isArray(locs) ? locs : []))
+      .catch(() => setAdjustLocations([]));
   }, [adjustDialogOpen]);
 
   const totalItems = stats?.totalUnits ?? 0;
@@ -284,8 +423,6 @@ export default function InventoryPage() {
   const lowStock = stats?.lowStock ?? 0;
   const critical = stats?.outOfStock ?? 0;
   const overMax = stats?.overMax ?? 0;
-
-  const tableColSpan = canReorder ? 7 : 6;
 
   const statCards: {
     label: string;
@@ -301,7 +438,7 @@ export default function InventoryPage() {
   ];
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"]}>
+    <RequireAccess permission="inventory:read">
     <DashboardLayout>
       <div className="space-y-4">
         <div className="flex items-center justify-between">
@@ -310,14 +447,71 @@ export default function InventoryPage() {
             <p className="text-xs text-gray-500 mt-0.5">Track and manage stock levels across all locations</p>
           </div>
           <div className="flex gap-2">
-            {canUpdateInventory && (
-              <Button variant="outline" size="sm" className="text-xs h-8" onClick={() => setAdjustDialogOpen(true)}>Adjust Stock</Button>
-            )}
-            {canUpdateInventory && (
-            <Button size="sm" className="text-xs h-8" onClick={() => setDialogOpen(true)}>
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              Add Item
+            <Button asChild variant="outline" size="sm" className="text-xs h-8">
+              <Link href="/inventory/ops">Ops</Link>
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs h-8"
+              disabled={csvBusy}
+              onClick={handleExportCsv}
+            >
+              {csvBusy ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Export
+            </Button>
+            {canUpdateInventory && (
+              <>
+                <input
+                  ref={importFileRef}
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  onChange={(e) => handleImportFile(e.target.files?.[0])}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-xs h-8"
+                  disabled={csvBusy}
+                  onClick={handleDownloadTemplate}
+                >
+                  Template
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-xs h-8"
+                  disabled={csvBusy}
+                  onClick={() => importFileRef.current?.click()}
+                >
+                  <Upload className="mr-1.5 h-3.5 w-3.5" />
+                  Import
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-xs h-8"
+                  onClick={() => setAdjustDialogOpen(true)}
+                >
+                  Adjust Stock
+                </Button>
+                <Button
+                  size="sm"
+                  className="text-xs h-8"
+                  onClick={() => {
+                    setEditItem(null);
+                    setDialogOpen(true);
+                  }}
+                >
+                  <Plus className="mr-1.5 h-3.5 w-3.5" />
+                  Add Item
+                </Button>
+              </>
             )}
           </div>
         </div>
@@ -475,19 +669,31 @@ export default function InventoryPage() {
                   <SelectItem value="updated-desc">Recently updated</SelectItem>
                 </SelectContent>
               </Select>
+              <ColumnCustomizer
+                defs={catalogCols.defs}
+                prefs={catalogCols.prefs}
+                onToggle={catalogCols.setVisible}
+                onReorder={catalogCols.reorder}
+                onReset={catalogCols.reset}
+              />
             </div>
           </div>
           <div>
             <Table>
               <TableHeader>
                 <TableRow className="border-b border-gray-100 hover:bg-transparent">
-                  <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Item</TableHead>
-                  <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">SKU</TableHead>
-                  <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Category</TableHead>
-                  <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Quantity</TableHead>
-                  <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Status</TableHead>
-                  <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Last Updated</TableHead>
-                  {canReorder && <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2 text-right">Action</TableHead>}
+                  {catalogCols.columns
+                    .filter((c) => c.id !== "actions" || canReorder)
+                    .map((c) => (
+                      <TableHead
+                        key={c.id}
+                        className={`text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2 ${
+                          c.id === "actions" ? "text-right" : ""
+                        }`}
+                      >
+                        {c.label}
+                      </TableHead>
+                    ))}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -519,50 +725,141 @@ export default function InventoryPage() {
                   const isCritical = level === "out";
                   const isLow = level === "low";
                   const isOver = level === "over";
+                  const visibleCols = catalogCols.columns.filter(
+                    (c) => c.id !== "actions" || canReorder
+                  );
                   return (
                     <TableRow key={item.id} className={`hover:bg-gray-50 transition-colors cursor-pointer ${isCritical ? "bg-red-50/40" : isLow ? "bg-amber-50/40" : isOver ? "bg-blue-50/40" : ""}`} onClick={() => setDetailItem(item)}>
-                      <TableCell className="py-2.5">
-                        <p className="text-xs font-medium text-gray-900">{item.name}</p>
-                        {item.location && <p className="text-[10px] text-gray-400">{item.location}</p>}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-gray-500 py-2.5">{item.sku}</TableCell>
-                      <TableCell className="text-xs text-gray-600 py-2.5">{item.category}</TableCell>
-                      <TableCell className="py-2.5">
-                        <div className="flex items-baseline gap-1">
-                          <span className={`text-sm font-semibold ${isCritical ? "text-red-600" : isLow ? "text-amber-600" : "text-gray-900"}`}>
-                            {item.quantity}
-                          </span>
-                          <span className="text-[10px] text-gray-400">{item.unit}</span>
-                        </div>
-                        <p className="text-[10px] text-gray-400 mt-0.5">min {item.minStock} / max {item.maxStock}</p>
-                      </TableCell>
-                      <TableCell className="py-2.5">
-                        <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${isCritical ? "bg-red-100 text-red-700" : isLow ? "bg-amber-100 text-amber-700" : isOver ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700"}`}>
-                          {isCritical ? "Out of Stock" : isLow ? "Low Stock" : isOver ? "Over Max" : "In Stock"}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-[10px] text-gray-500 py-2.5">{item.lastUpdated}</TableCell>
-                      {canReorder && (
-                        <TableCell className="text-right py-2.5" onClick={(e) => e.stopPropagation()}>
-                          {(isCritical || isLow) ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 text-[11px] border-amber-200 text-amber-700 hover:bg-amber-50"
-                              onClick={() => {
-                                setReorderItem(item);
-                                setReorderQty(String(Math.max(item.maxStock - item.quantity, item.minStock)));
-                                setReorderJustification("");
-                                setReorderDialogOpen(true);
-                              }}
-                            >
-                              <ClipboardList className="h-3 w-3 mr-1" />Reorder
-                            </Button>
-                          ) : (
-                            <span className="text-[10px] text-gray-400">—</span>
-                          )}
-                        </TableCell>
-                      )}
+                      {visibleCols.map((col) => {
+                        if (col.id === "name") {
+                          return (
+                            <TableCell key={col.id} className="py-2.5">
+                              <p className="text-xs font-medium text-gray-900">{item.name}</p>
+                              {item.location && !catalogCols.isVisible("location") && (
+                                <p className="text-[10px] text-gray-400">{item.location}</p>
+                              )}
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "sku") {
+                          return (
+                            <TableCell key={col.id} className="font-mono text-xs text-gray-500 py-2.5">
+                              {item.sku}
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "barcode") {
+                          return (
+                            <TableCell key={col.id} className="font-mono text-xs text-gray-500 py-2.5">
+                              {item.barcode || "—"}
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "category") {
+                          return (
+                            <TableCell key={col.id} className="text-xs text-gray-600 py-2.5">
+                              {item.category}
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "quantity") {
+                          return (
+                            <TableCell key={col.id} className="py-2.5">
+                              <div className="flex items-baseline gap-1">
+                                <span className={`text-sm font-semibold ${isCritical ? "text-red-600" : isLow ? "text-amber-600" : "text-gray-900"}`}>
+                                  {item.quantity}
+                                </span>
+                                {!catalogCols.isVisible("unit") && (
+                                  <span className="text-[10px] text-gray-400">{item.unit}</span>
+                                )}
+                              </div>
+                              {!catalogCols.isVisible("minStock") && !catalogCols.isVisible("maxStock") && (
+                                <p className="text-[10px] text-gray-400 mt-0.5">
+                                  min {item.minStock} / max {item.maxStock}
+                                </p>
+                              )}
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "minStock") {
+                          return <TableCell key={col.id} className="text-xs py-2.5">{item.minStock}</TableCell>;
+                        }
+                        if (col.id === "maxStock") {
+                          return <TableCell key={col.id} className="text-xs py-2.5">{item.maxStock}</TableCell>;
+                        }
+                        if (col.id === "reserved") {
+                          return <TableCell key={col.id} className="text-xs py-2.5">{item.reserved}</TableCell>;
+                        }
+                        if (col.id === "available") {
+                          return <TableCell key={col.id} className="text-xs py-2.5">{item.available}</TableCell>;
+                        }
+                        if (col.id === "onOrder") {
+                          return (
+                            <TableCell key={col.id} className="text-xs py-2.5">
+                              {item.onOrder ?? 0}
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "projected") {
+                          return (
+                            <TableCell key={col.id} className="text-xs py-2.5">
+                              {item.projected ?? item.available + (item.onOrder ?? 0)}
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "unit") {
+                          return <TableCell key={col.id} className="text-xs py-2.5">{item.unit}</TableCell>;
+                        }
+                        if (col.id === "location") {
+                          return <TableCell key={col.id} className="text-xs py-2.5">{item.location}</TableCell>;
+                        }
+                        if (col.id === "itemType") {
+                          return <TableCell key={col.id} className="text-xs py-2.5">{item.itemType}</TableCell>;
+                        }
+                        if (col.id === "trackingMode") {
+                          return <TableCell key={col.id} className="text-xs py-2.5">{item.trackingMode}</TableCell>;
+                        }
+                        if (col.id === "status") {
+                          return (
+                            <TableCell key={col.id} className="py-2.5">
+                              <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${isCritical ? "bg-red-100 text-red-700" : isLow ? "bg-amber-100 text-amber-700" : isOver ? "bg-blue-100 text-blue-700" : "bg-emerald-100 text-emerald-700"}`}>
+                                {isCritical ? "Out of Stock" : isLow ? "Low Stock" : isOver ? "Over Max" : "In Stock"}
+                              </span>
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "updated") {
+                          return (
+                            <TableCell key={col.id} className="text-[10px] text-gray-500 py-2.5">
+                              {item.lastUpdated}
+                            </TableCell>
+                          );
+                        }
+                        if (col.id === "actions") {
+                          return (
+                            <TableCell key={col.id} className="text-right py-2.5" onClick={(e) => e.stopPropagation()}>
+                              {(isCritical || isLow) ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px] border-amber-200 text-amber-700 hover:bg-amber-50"
+                                  onClick={() => {
+                                    setReorderItem(item);
+                                    setReorderQty(String(Math.max(item.maxStock - item.quantity, item.minStock)));
+                                    setReorderJustification("");
+                                    setReorderDialogOpen(true);
+                                  }}
+                                >
+                                  <ClipboardList className="h-3 w-3 mr-1" />Reorder
+                                </Button>
+                              ) : (
+                                <span className="text-[10px] text-gray-400">—</span>
+                              )}
+                            </TableCell>
+                          );
+                        }
+                        return null;
+                      })}
                     </TableRow>
                   );
                 }))}
@@ -581,8 +878,14 @@ export default function InventoryPage() {
       </div>
 
       <InventoryDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
+        open={dialogOpen || !!editItem}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDialogOpen(false);
+            setEditItem(null);
+          }
+        }}
+        item={editItem}
         onSuccess={() => refreshAll(currentPage)}
       />
 
@@ -597,7 +900,9 @@ export default function InventoryPage() {
             <div className="space-y-3 py-1 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div><p className="text-gray-500">SKU</p><p className="font-mono font-medium mt-0.5">{detailItem.sku}</p></div>
+                <div><p className="text-gray-500">Barcode</p><p className="font-mono font-medium mt-0.5">{detailItem.barcode || "—"}</p></div>
                 <div><p className="text-gray-500">Category</p><p className="font-medium mt-0.5">{detailItem.category}</p></div>
+                <div><p className="text-gray-500">Type / Tracking</p><p className="font-medium mt-0.5">{detailItem.itemType} / {detailItem.trackingMode}</p></div>
                 <div><p className="text-gray-500">Quantity</p>
                   <p className={`font-semibold text-base mt-0.5 ${detailItem.quantity === 0 ? "text-red-600" : detailItem.quantity <= detailItem.minStock ? "text-amber-600" : "text-gray-900"}`}>
                     {detailItem.quantity} {detailItem.unit}
@@ -625,16 +930,27 @@ export default function InventoryPage() {
           )}
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setDetailItem(null)}>Close</Button>
+            {canUpdateInventory && detailItem && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setEditItem(detailItem);
+                  setDetailItem(null);
+                }}
+              >
+                Edit
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Adjust Stock Dialog */}
       <Dialog open={adjustDialogOpen} onOpenChange={setAdjustDialogOpen}>
-        <DialogContent className="sm:max-w-[400px] rounded">
+        <DialogContent className="sm:max-w-[440px] rounded">
           <DialogHeader>
             <DialogTitle>Adjust Stock</DialogTitle>
-            <DialogDescription>Update the quantity of an inventory item.</DialogDescription>
+            <DialogDescription>Update quantity with optional reason and location.</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">
@@ -642,7 +958,11 @@ export default function InventoryPage() {
               <Label>Select Item</Label>
               <Select
                 value={selectedItem?.id || ""}
-                onValueChange={(value) => setSelectedItem(adjustItems.find(i => i.id === value) || null)}
+                onValueChange={(value) => {
+                  const next = adjustItems.find(i => i.id === value) || null;
+                  setSelectedItem(next);
+                  if (next?.locationId) setAdjustLocationId(String(next.locationId));
+                }}
               >
                 <SelectTrigger>
                   <SelectValue placeholder="Choose an item..." />
@@ -668,6 +988,55 @@ export default function InventoryPage() {
               <p className="text-xs text-gray-500">
                 Use positive numbers to add stock, negative to remove.
               </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Location</Label>
+              <Select
+                value={adjustLocationId || "__default__"}
+                onValueChange={(v) => setAdjustLocationId(v === "__default__" ? "" : v)}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Default item location" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__default__">Item default</SelectItem>
+                  {adjustLocations.map((l) => (
+                    <SelectItem key={l.id} value={String(l.id)}>
+                      {l.code} — {l.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Reason code</Label>
+              <Select
+                value={adjustReason || "__none__"}
+                onValueChange={(v) => setAdjustReason(v === "__none__" ? "" : v)}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Optional reason" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">None</SelectItem>
+                  {reasonCodes.map((r) => (
+                    <SelectItem key={r.id ?? r.code} value={r.code}>
+                      {r.code}{r.label ? ` — ${r.label}` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Notes</Label>
+              <Input
+                value={adjustNotes}
+                onChange={(e) => setAdjustNotes(e.target.value)}
+                placeholder="Optional notes"
+              />
             </div>
           </div>
 
@@ -726,7 +1095,7 @@ export default function InventoryPage() {
         </DialogContent>
       </Dialog>
     </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }
 
