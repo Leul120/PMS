@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { rfqApi, requisitionApi, vendorApi } from "@/lib/api";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, CheckCircle2 } from "lucide-react";
 
@@ -17,6 +18,12 @@ interface RFQDialogProps {
   onSuccess: () => void;
   /** Pre-select an approved requisition when opening from Requisitions. */
   initialRequisitionId?: string;
+  /** Prefill from a split allocation (subset of requisition lines). */
+  initialSplit?: {
+    estimatedValue?: number;
+    totalQuantityAllocated?: number;
+    items?: Array<{ category?: string; quantity?: number }>;
+  } | null;
   initialData?: {
     id: string | number;
     title?: string;
@@ -25,10 +32,11 @@ interface RFQDialogProps {
     estimatedValue?: number;
     categoryId?: string | number;
     expectedQuantity?: number;
+    sourcingType?: string;
   } | null;
 }
 
-export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId, initialData }: RFQDialogProps) {
+export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId, initialSplit, initialData }: RFQDialogProps) {
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [requisitions, setRequisitions] = useState<any[]>([]);
@@ -42,6 +50,7 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
     estimatedValue: "",
     categoryId: "",
     expectedQuantity: "",
+    sourcingType: "RFQ",
   });
 
   const isEditing = !!initialData?.id;
@@ -63,20 +72,37 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
         estimatedValue: String(initialData.estimatedValue || ""),
         categoryId: String(initialData.categoryId || ""),
         expectedQuantity: String(initialData.expectedQuantity || ""),
+        sourcingType: initialData.sourcingType || "RFQ",
       });
       setSelectedReqId("");
       return;
     }
 
-    setFormData({ title: "", description: "", deadline: "", estimatedValue: "", categoryId: "", expectedQuantity: "" });
+    setFormData({
+      title: "", description: "", deadline: "", estimatedValue: "",
+      categoryId: "", expectedQuantity: "", sourcingType: "RFQ",
+    });
     setSelectedReqId("");
-    const stored = typeof window !== "undefined" ? sessionStorage.getItem("auth-storage") : null;
-    const role: string = stored ? (JSON.parse(stored)?.state?.user?.role ?? "") : "";
-    if (role === "VENDOR" || role === "VENDOR_ADMIN" || role === "VENDOR_SALES" || role === "VENDOR_FINANCE") return;
+    const { user, roleFamily } = useAuthStore.getState();
+    if (isVendorRole(user?.role || user?.roleName, roleFamily)) return;
     requisitionApi.getAll({ page: 0, size: 100 }).then((res) => {
       setRequisitions((res.content ?? []).filter((r: any) => r.status === "APPROVED"));
     }).catch(() => {});
   }, [open, initialData]);
+
+  useEffect(() => {
+    if (!open || initialData || !initialSplit) return;
+    const itemCategory = initialSplit.items?.[0]?.category;
+    const matchedCat = itemCategory
+      ? categories.find((c) => c.name.toLowerCase() === itemCategory.toLowerCase())
+      : null;
+    setFormData((prev) => ({
+      ...prev,
+      estimatedValue: String(initialSplit.estimatedValue ?? prev.estimatedValue),
+      expectedQuantity: String(initialSplit.totalQuantityAllocated ?? prev.expectedQuantity),
+      categoryId: matchedCat ? String(matchedCat.id) : prev.categoryId,
+    }));
+  }, [open, initialData, initialSplit, categories]);
 
   useEffect(() => {
     if (!open || initialData || !initialRequisitionId || requisitions.length === 0) return;
@@ -126,17 +152,26 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
         expectedQuantity: parseInt(formData.expectedQuantity) || undefined,
         deadline: new Date(formData.deadline).toISOString(),
         requisitionId: selectedReqId ? parseInt(selectedReqId) : undefined,
+        sourcingType: formData.sourcingType || "RFQ",
       };
       if (isEditing) {
         await rfqApi.update(initialData!.id, payload);
         toast({ title: "RFQ updated", description: "Request for quotation has been updated." });
       } else {
         await rfqApi.create(payload);
-        toast({ title: "RFQ created", description: "Request for quotation sent to vendors." });
+        toast({
+          title: `${formData.sourcingType || "RFQ"} created`,
+          description: formData.sourcingType === "RFI"
+            ? "Request for information published to vendors."
+            : "Request for quotation sent to vendors.",
+        });
       }
       onSuccess();
       onOpenChange(false);
-      setFormData({ title: "", description: "", deadline: "", estimatedValue: "", categoryId: "", expectedQuantity: "" });
+      setFormData({
+        title: "", description: "", deadline: "", estimatedValue: "",
+        categoryId: "", expectedQuantity: "", sourcingType: "RFQ",
+      });
       setSelectedReqId("");
     } catch (error) {
       toast({
@@ -153,13 +188,33 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[540px] rounded">
         <DialogHeader>
-          <DialogTitle className="text-sm font-semibold">{isEditing ? "Edit RFQ" : "Create RFQ"}</DialogTitle>
+          <DialogTitle className="text-sm font-semibold">{isEditing ? "Edit sourcing event" : "Create RFQ / RFI"}</DialogTitle>
           <DialogDescription className="text-xs">
-            {isEditing ? "Update the request for quotation details." : "Create a request for quotation and invite vendors to submit bids."}
+            {isEditing
+              ? "Update sourcing event details."
+              : "Create an RFQ, RFI, or RFP and invite vendors to respond."}
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-3">
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium">Type</Label>
+            <Select
+              value={formData.sourcingType}
+              onValueChange={(v) => setFormData({ ...formData, sourcingType: v })}
+              disabled={isEditing}
+            >
+              <SelectTrigger className="h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="RFQ">RFQ — commercial quotation</SelectItem>
+                <SelectItem value="RFI">RFI — information only</SelectItem>
+                <SelectItem value="RFP">RFP — proposal</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
           {!isEditing && requisitions.length > 0 && (
             <div className="space-y-1.5">
               <Label className="text-xs font-medium text-gray-500">Pre-fill from Requisition (optional)</Label>
@@ -221,7 +276,9 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="estimatedValue" className="text-xs font-medium">Estimated Value ($)</Label>
+              <Label htmlFor="estimatedValue" className="text-xs font-medium">
+                {formData.sourcingType === "RFI" ? "Budget hint (optional)" : "Estimated Value ($)"}
+              </Label>
               <Input
                 id="estimatedValue"
                 type="number"

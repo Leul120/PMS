@@ -13,16 +13,19 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { requisitionApi } from "@/lib/api";
 import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
 import { useToast } from "@/hooks/use-toast";
 import { RequisitionDialog } from "./requisition-dialog";
+import { ProcurementAttachments } from "@/components/procurement-attachments";
+import { RequisitionSplitDialog } from "@/components/requisition-split-dialog";
 import { PaginationControls } from "@/components/ui/pagination-controls";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { useAuthStore } from "@/lib/auth-store";
 import {
-  Search, Plus, Loader2, ClipboardList, Clock, CheckCircle2, XCircle, AlertCircle, Gavel,
+  Search, Plus, Loader2, ClipboardList, Clock, CheckCircle2, XCircle, AlertCircle, Gavel, Split,
 } from "lucide-react";
 
 interface Requisition {
@@ -33,6 +36,8 @@ interface Requisition {
   estimatedBudget: number;
   status: string;
   currentApprovalLevel: number;
+  requiredApproverRole?: string | null;
+  requiredMaxApprovalLevel?: number | null;
   createdAt: string;
   requesterId?: number;
   items?: Array<{
@@ -43,12 +48,6 @@ interface Requisition {
     estimatedUnitPrice: number;
     category?: string;
   }>;
-}
-
-function requiredRoleForLevel(level: number): string {
-  if (level >= 3) return "ADMIN";
-  if (level === 2) return "DIRECTOR";
-  return "MANAGER";
 }
 
 function daysAgo(dateStr: string) {
@@ -94,6 +93,9 @@ export default function RequisitionsPage() {
   const canCreate = hasPermission("requisitions:create");
   const canApprove = hasPermission("requisitions:approve");
   const canCreateRfq = hasPermission("rfq:create");
+  const canSplit = hasPermission("requisitions:split") || canCreateRfq || canCreate;
+  const router = useRouter();
+  const [splitReq, setSplitReq] = useState<any | null>(null);
   const userRole = user?.role || user?.roleName;
 
   const loadRequisitions = useCallback(async (page = 0) => {
@@ -127,12 +129,12 @@ export default function RequisitionsPage() {
   }, [searchQuery]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "REQUESTER", "SUPER_ADMIN"])) return;
+    if (!hasPermission("requisitions:create") && !hasPermission("requisitions:approve")) return;
     setCurrentPage(0);
   }, [debouncedSearch]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "REQUESTER", "SUPER_ADMIN"])) return;
+    if (!hasPermission("requisitions:create") && !hasPermission("requisitions:approve")) return;
     loadRequisitions(currentPage);
   }, [currentPage, loadRequisitions]);
 
@@ -230,7 +232,7 @@ export default function RequisitionsPage() {
   ];
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "REQUESTER", "SUPER_ADMIN"]}>
+    <RequireAccess permission="requisitions:create" anyOf={["requisitions:approve"]}>
       <DashboardLayout>
         <div className="space-y-4">
           <ProcurementPipelineBanner activeStep="requisition" />
@@ -265,13 +267,13 @@ export default function RequisitionsPage() {
 
           {/* Pending attention banner */}
           {!loading && pendingReqs.filter((r) =>
-            userRole === requiredRoleForLevel(r.currentApprovalLevel) || userRole === "SUPER_ADMIN"
+            (r.requiredApproverRole && userRole === r.requiredApproverRole) || userRole === "SUPER_ADMIN"
           ).length > 0 && canApprove && (
             <div className="border-l-4 border-amber-400 bg-amber-50 px-4 py-3 flex items-center gap-3">
               <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
               {(() => {
                 const actionable = pendingReqs.filter((r) =>
-                  userRole === requiredRoleForLevel(r.currentApprovalLevel) || userRole === "SUPER_ADMIN"
+                  (r.requiredApproverRole && userRole === r.requiredApproverRole) || userRole === "SUPER_ADMIN"
                 );
                 return (
                   <p className="text-xs text-amber-800">
@@ -372,7 +374,7 @@ export default function RequisitionsPage() {
                           <TableCell onClick={(e) => e.stopPropagation()}>
                             {req.status === "PENDING_APPROVAL" &&
                             canApprove &&
-                            (userRole === requiredRoleForLevel(req.currentApprovalLevel) || userRole === "SUPER_ADMIN") ? (
+                            ((req.requiredApproverRole && userRole === req.requiredApproverRole) || userRole === "SUPER_ADMIN") ? (
                               <div className="flex gap-1.5">
                                 <Button
                                   size="sm"
@@ -400,17 +402,31 @@ export default function RequisitionsPage() {
                                 {submitLoading === req.requisitionId && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
                                 Submit for Approval
                               </Button>
-                            ) : req.status === "APPROVED" && canCreateRfq ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 text-[11px] border-blue-200 text-blue-600 hover:bg-blue-50"
-                                asChild
-                              >
-                                <Link href={`/rfq?requisitionId=${req.requisitionId}`}>
-                                  <Gavel className="h-3 w-3 mr-1" />Create RFQ
-                                </Link>
-                              </Button>
+                            ) : req.status === "APPROVED" && (canCreateRfq || canSplit) ? (
+                              <div className="flex items-center justify-end gap-1">
+                                {canSplit && (req.items?.length ?? 0) > 0 && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-[11px]"
+                                    onClick={() => setSplitReq(req)}
+                                  >
+                                    <Split className="h-3 w-3 mr-1" />Split
+                                  </Button>
+                                )}
+                                {canCreateRfq && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-[11px] border-blue-200 text-blue-600 hover:bg-blue-50"
+                                    asChild
+                                  >
+                                    <Link href={`/rfq?requisitionId=${req.requisitionId}`}>
+                                      <Gavel className="h-3 w-3 mr-1" />Create RFQ
+                                    </Link>
+                                  </Button>
+                                )}
+                              </div>
                             ) : (
                               <span className="text-[10px] text-gray-400">—</span>
                             )}
@@ -468,18 +484,39 @@ export default function RequisitionsPage() {
                   <div>
                     <p className="text-gray-500 mb-1">Line Items</p>
                     <div className="border rounded divide-y">
-                      {detailReq.items.map((item, idx) => (
+                      {detailReq.items.map((item: any, idx: number) => (
                         <div key={idx} className="px-2 py-1.5 flex justify-between gap-2">
-                          <span>{item.itemName} × {item.quantity}{item.unit ? ` ${item.unit}` : ""}</span>
+                          <span>
+                            {item.itemName} × {item.quantity}{item.unit ? ` ${item.unit}` : ""}
+                            {(item.allocatedQuantity != null || item.remainingQuantity != null) && (
+                              <span className="text-gray-400 ml-1">
+                                (sourced {item.allocatedQuantity ?? 0}, open {item.remainingQuantity
+                                  ?? Math.max(0, (item.quantity || 0) - (item.allocatedQuantity || 0))})
+                              </span>
+                            )}
+                          </span>
                           <span className="font-medium">${((item.estimatedUnitPrice || 0) * (item.quantity || 0)).toLocaleString()}</span>
                         </div>
                       ))}
                     </div>
                   </div>
                 )}
+                <ProcurementAttachments
+                  entityType="REQUISITION"
+                  entityId={detailReq.requisitionId}
+                  canUpload={canCreate}
+                />
               </div>
             )}
             <DialogFooter className="gap-2 sm:gap-0">
+              {detailReq?.status === "APPROVED" && canSplit && (detailReq.items?.length ?? 0) > 0 && (
+                <Button size="sm" variant="outline" className="text-xs" onClick={() => {
+                  setSplitReq(detailReq);
+                  setDetailReq(null);
+                }}>
+                  Split & Source
+                </Button>
+              )}
               {detailReq?.status === "APPROVED" && canCreateRfq && (
                 <Button size="sm" className="text-xs" asChild>
                   <Link href={`/rfq?requisitionId=${detailReq.requisitionId}`} onClick={() => setDetailReq(null)}>
@@ -560,7 +597,27 @@ export default function RequisitionsPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        <RequisitionSplitDialog
+          open={!!splitReq}
+          onOpenChange={(o) => !o && setSplitReq(null)}
+          requisition={splitReq}
+          onSplitSuccess={(split, req) => {
+            sessionStorage.setItem(
+              "rfq-split-prefill",
+              JSON.stringify({
+                requisitionId: req.requisitionId,
+                estimatedValue: split.estimatedValue,
+                totalQuantityAllocated: split.totalQuantityAllocated,
+                items: split.items,
+                title: `${req.requisitionNumber} — split sourcing`,
+                description: req.justification || "",
+              })
+            );
+            router.push(`/rfq?requisitionId=${req.requisitionId}&fromSplit=1`);
+          }}
+        />
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

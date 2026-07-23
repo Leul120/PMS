@@ -33,8 +33,8 @@ import {
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { RequireRole } from "@/components/require-role";
-import { useAuthStore } from "@/lib/auth-store";
+import { RequireAccess } from "@/components/require-role";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
 import { WorkflowNextStep } from "@/components/workflow-next-step";
@@ -110,8 +110,12 @@ export default function OrdersPage() {
   const { toast } = useToast();
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const hasRole = useAuthStore((state) => state.hasRole);
+  const user = useAuthStore((state) => state.user);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
   const canLogDelivery = hasPermission("deliveries:update");
   const canExport = hasPermission("reports:view");
+  const canAcknowledge = hasPermission("po:acknowledge") && isVendorRole(user?.role || user?.roleName, roleFamily);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
 
   // Delivery dialog pre-filled from PO
   const [deliveryDialogOpen, setDeliveryDialogOpen] = useState(false);
@@ -161,6 +165,24 @@ export default function OrdersPage() {
     }
   }, [debouncedSearch, statusFilter]);
 
+  const handleAcknowledge = useCallback(async (orderId: string) => {
+    try {
+      setAcknowledgingId(orderId);
+      await poApi.acknowledge(orderId);
+      toast({ title: "Order acknowledged", description: "The buyer has been notified." });
+      setDetailOrder(null);
+      loadOrders(currentPage);
+    } catch (err) {
+      toast({
+        title: "Failed to acknowledge order",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setAcknowledgingId(null);
+    }
+  }, [currentPage, loadOrders, toast]);
+
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
     return () => clearTimeout(timer);
@@ -171,7 +193,7 @@ export default function OrdersPage() {
   }, [debouncedSearch, statusFilter]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"])) return;
+    if (!hasPermission("po:read")) return;
     loadOrders(currentPage);
   }, [currentPage, loadOrders]);
 
@@ -189,7 +211,7 @@ export default function OrdersPage() {
 
   const isPending = (s: string) => s?.toLowerCase().includes("pending") || s?.toLowerCase() === "draft";
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"]}>
+    <RequireAccess permission="po:read">
     <DashboardLayout>
       <div className="space-y-4">
         <ProcurementPipelineBanner activeStep="fulfillment" />
@@ -339,6 +361,31 @@ export default function OrdersPage() {
                               <DropdownMenuLabel className="text-xs">Actions</DropdownMenuLabel>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem className="text-xs" onClick={() => setDetailOrder(order)}>View Details</DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="text-xs"
+                                onClick={async () => {
+                                  try {
+                                    await poApi.downloadPdf(order.id, `${order.poNumber || "PO"}.pdf`);
+                                  } catch (err) {
+                                    toast({
+                                      title: "Download failed",
+                                      description: err instanceof Error ? err.message : "Could not download PDF",
+                                      variant: "destructive",
+                                    });
+                                  }
+                                }}
+                              >
+                                <Download className="mr-1.5 h-3.5 w-3.5" /> Download PDF
+                              </DropdownMenuItem>
+                              {canAcknowledge && order.status === "Approved" && (
+                                <DropdownMenuItem
+                                  className="text-xs"
+                                  disabled={acknowledgingId === order.id}
+                                  onClick={() => handleAcknowledge(order.id)}
+                                >
+                                  Acknowledge Order
+                                </DropdownMenuItem>
+                              )}
                               {canLogDelivery && (order.status?.toLowerCase().includes("approved") || order.status?.toLowerCase() === "delivered") && (
                                 <DropdownMenuItem className="text-xs" onClick={() => { setDeliveryPOId(order.id); setDeliveryDialogOpen(true); }}>
                                   Log Delivery Receipt
@@ -566,6 +613,17 @@ export default function OrdersPage() {
             </div>
           )}
           <DialogFooter className="gap-2 sm:gap-0">
+            {canAcknowledge && detailOrder?.status === "Approved" && (
+              <Button
+                size="sm"
+                className="text-xs"
+                disabled={acknowledgingId === detailOrder.id}
+                onClick={() => handleAcknowledge(detailOrder.id)}
+              >
+                {acknowledgingId === detailOrder.id && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Acknowledge Order
+              </Button>
+            )}
             {canLogDelivery && detailOrder && (
               <Button
                 size="sm"
@@ -584,6 +642,6 @@ export default function OrdersPage() {
         </DialogContent>
       </Dialog>
     </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

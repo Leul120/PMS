@@ -28,7 +28,7 @@ import { formatQualityIssues, formatQualityRating } from "@/lib/delivery-quality
 import { useToast } from "@/hooks/use-toast";
 import { DeliveryDialog } from "./delivery-dialog";
 import { PaginationControls } from "@/components/ui/pagination-controls";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { useAuthStore } from "@/lib/auth-store";
 import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
@@ -234,7 +234,7 @@ export default function DeliveriesPage() {
   }
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"])) return;
+    if (!hasPermission("deliveries:read")) return;
     loadDeliveries(currentPage);
   }, [currentPage, loadDeliveries]);
 
@@ -325,7 +325,7 @@ export default function DeliveriesPage() {
   }
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"]}>
+    <RequireAccess permission="deliveries:read">
       <DashboardLayout>
         <div className="space-y-4">
           <ProcurementPipelineBanner activeStep="delivery" />
@@ -746,6 +746,6 @@ export default function DeliveriesPage() {
           </DialogContent>
         </Dialog>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

@@ -39,7 +39,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { useAuthStore } from "@/lib/auth-store";
 import {
@@ -161,12 +161,12 @@ export default function VendorsPage() {
   }, [searchQuery]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"])) return;
+    if (!hasPermission("vendors:read")) return;
     setCurrentPage(0);
   }, [debouncedSearch, statusFilter]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"])) return;
+    if (!hasPermission("vendors:read")) return;
     loadVendors(currentPage);
   }, [currentPage, loadVendors]);
 
@@ -277,7 +277,7 @@ export default function VendorsPage() {
     }
   }
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"]}>
+    <RequireAccess permission="vendors:read">
     <DashboardLayout>
       <div className="space-y-4">
         <div className="flex items-center justify-between">
@@ -636,6 +636,6 @@ export default function VendorsPage() {
         </DialogContent>
       </Dialog>
     </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

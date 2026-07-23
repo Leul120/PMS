@@ -13,7 +13,7 @@ import {
 } from "recharts";
 import { Download, Loader2, DollarSign, TrendingUp, ShoppingCart, Users } from "lucide-react";
 import { poApi, vendorApi, getVendorNameMap, rfqApi, analyticsApi } from "@/lib/api";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { useAuthStore } from "@/lib/auth-store";
 
 const CHART_COLORS = ["#67C090", "#4A9A6D", "#8FD9B6", "#2D6A4F", "#95D5B2"];
@@ -97,9 +97,10 @@ export default function AnalyticsPage() {
   const [dateRange, setDateRange] = useState<DateRange>("6m");
   const [serverStats, setServerStats] = useState<any>(null);
   const hasRole = useAuthStore((state) => state.hasRole);
+  const hasPermission = useAuthStore((state) => state.hasPermission);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"])) {
+    if (!hasPermission("analytics:read")) {
       setLoading(false);
       return;
     }
@@ -135,7 +136,7 @@ export default function AnalyticsPage() {
       }
     }
     load();
-  }, [hasRole]);
+  }, [hasPermission]);
 
   const filteredPos = useMemo(() => filterByRange(allPos, dateRange), [allPos, dateRange]);
 
@@ -208,7 +209,7 @@ export default function AnalyticsPage() {
   }
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"]}>
+    <RequireAccess permission="analytics:read">
       <DashboardLayout>
         <div className="space-y-4">
           {/* Header */}
@@ -412,6 +413,6 @@ export default function AnalyticsPage() {
           )}
         </div>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

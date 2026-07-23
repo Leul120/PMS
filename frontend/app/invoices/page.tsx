@@ -18,9 +18,9 @@ import {
 import { invoiceApi, disputeApi, poApi, threeWayMatchApi, deliveryApi, getCompanyNameMap, invoiceStatusQuery } from "@/lib/api";
 import { displayVendorName } from "@/lib/display";
 import { useToast } from "@/hooks/use-toast";
-import { useAuthStore } from "@/lib/auth-store";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import { PaginationControls } from "@/components/ui/pagination-controls";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
 import { WorkflowNextStep } from "@/components/workflow-next-step";
@@ -91,9 +91,10 @@ export default function InvoicesPage() {
 
   const { toast } = useToast();
   const user = useAuthStore((state) => state.user);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const hasRole = useAuthStore((state) => state.hasRole);
-  const isVendor = hasRole(["VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE"]);
+  const isVendor = isVendorRole(user?.role || user?.roleName, roleFamily);
   const canValidate = hasPermission("three-way-match:validate");
   const canDispute = hasPermission("invoices:dispute");
   const canResolveDispute = hasPermission("disputes:resolve");
@@ -206,12 +207,12 @@ export default function InvoicesPage() {
   }, [searchQuery]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"])) return;
+    if (!hasPermission("invoices:read")) return;
     if (!isVendor) setCurrentPage(0);
   }, [debouncedSearch, statusFilter, isVendor]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"])) return;
+    if (!hasPermission("invoices:read")) return;
     loadInvoices(currentPage);
     loadPOs();
   }, [user, currentPage, loadInvoices]);
@@ -417,7 +418,7 @@ export default function InvoicesPage() {
   };
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"]}>
+    <RequireAccess permission="invoices:read">
       <DashboardLayout>
         <div className="space-y-4">
           <ProcurementPipelineBanner activeStep="invoice" />
@@ -939,6 +940,6 @@ export default function InvoicesPage() {
           </DialogContent>
         </Dialog>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

@@ -44,8 +44,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { RFQDialog } from "./rfq-dialog";
 import { PaginationControls } from "@/components/ui/pagination-controls";
-import { RequireRole } from "@/components/require-role";
-import { useAuthStore } from "@/lib/auth-store";
+import { RequireAccess } from "@/components/require-role";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import {
   Plus, Search, MoreHorizontal, Gavel, Clock, Users, Loader2,
   AlertCircle, TrendingUp, Award, Tag, CheckCircle2, Download,
@@ -113,6 +113,7 @@ interface RFQ {
   categoryName?: string;
   categoryId?: string | number;
   status: string;
+  sourcingType?: string;
   bidCount: number;
   maxBudget: number;
   deadline: string;
@@ -156,6 +157,8 @@ export default function RFQPage() {
   const [detailRfq, setDetailRfq] = useState<RFQ | null>(null);
   const [detailBid, setDetailBid] = useState<Bid | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [sourcingTypeFilter, setSourcingTypeFilter] = useState<string>("ALL");
+  const [splitPrefill, setSplitPrefill] = useState<any | null>(null);
   const [categoryMatchOnly, setCategoryMatchOnly] = useState(false);
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -174,7 +177,8 @@ export default function RFQPage() {
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const hasRole = useAuthStore((state) => state.hasRole);
   const user = useAuthStore((state) => state.user);
-  const isVendor = hasRole(["VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE"]);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
+  const isVendor = isVendorRole(user?.role || user?.roleName, roleFamily);
   const canCreateRfq = hasPermission("rfq:create");
   const canCreatePO = hasPermission("po:create");
   const canUpdateRfq = hasPermission("rfq:update");
@@ -393,6 +397,7 @@ export default function RFQPage() {
           size: PAGE_SIZE,
           search: debouncedSearch,
           status: statusParam,
+          sourcingType: sourcingTypeFilter !== "ALL" ? sourcingTypeFilter : undefined,
           categoryId:
             categoryMatchOnly && vendorCategoryId ? Number(vendorCategoryId) : undefined,
           sort: "created-desc",
@@ -411,6 +416,7 @@ export default function RFQPage() {
           rfqNumber: r.rfqNumber || `RFQ-${String(r.rfqId || r.id).padStart(6, "0")}`,
           category,
           categoryId: r.categoryId != null ? String(r.categoryId) : undefined,
+          sourcingType: r.sourcingType || "RFQ",
           maxBudget: r.maxBudget ?? r.estimatedValue ?? 0,
           bidCount: r.bidCount ?? 0,
           deadline: r.deadline,
@@ -428,7 +434,7 @@ export default function RFQPage() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, statusFilter, categoryMatchOnly, vendorCategoryId]);
+  }, [debouncedSearch, statusFilter, sourcingTypeFilter, categoryMatchOnly, vendorCategoryId]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
@@ -437,10 +443,10 @@ export default function RFQPage() {
 
   useEffect(() => {
     setCurrentPage(0);
-  }, [debouncedSearch, statusFilter, categoryMatchOnly]);
+  }, [debouncedSearch, statusFilter, sourcingTypeFilter, categoryMatchOnly]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"])) return;
+    if (!hasPermission("rfq:read")) return;
     loadRFQs(currentPage);
   }, [currentPage, loadRFQs]);
 
@@ -450,6 +456,18 @@ export default function RFQPage() {
     const requisitionId = searchParams.get("requisitionId");
     if (!requisitionId || !canCreateRfq) return;
     setPrefillRequisitionId(requisitionId);
+    if (searchParams.get("fromSplit") === "1") {
+      try {
+        const raw = sessionStorage.getItem("rfq-split-prefill");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          setSplitPrefill(parsed);
+          sessionStorage.removeItem("rfq-split-prefill");
+        }
+      } catch { /* ignore */ }
+    } else {
+      setSplitPrefill(null);
+    }
     setDialogOpen(true);
     router.replace("/rfq", { scroll: false });
   }, [searchParams, canCreateRfq, router]);
@@ -587,7 +605,7 @@ export default function RFQPage() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "VENDOR", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"]}>
+    <RequireAccess permission="rfq:read">
       <DashboardLayout>
         <div className="space-y-4">
           {/* Page header */}
@@ -727,6 +745,19 @@ export default function RFQPage() {
                         </SelectContent>
                       </Select>
                     )}
+                    {!isVendor && (
+                      <Select value={sourcingTypeFilter} onValueChange={setSourcingTypeFilter}>
+                        <SelectTrigger className="h-8 text-xs w-[110px] rounded">
+                          <SelectValue placeholder="Type" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="ALL">All Types</SelectItem>
+                          <SelectItem value="RFQ">RFQ</SelectItem>
+                          <SelectItem value="RFI">RFI</SelectItem>
+                          <SelectItem value="RFP">RFP</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    )}
                     {isVendor && (
                       <Select value={statusFilter} onValueChange={setStatusFilter}>
                         <SelectTrigger className="h-8 text-xs w-[130px] rounded">
@@ -815,7 +846,16 @@ export default function RFQPage() {
                               </div>
                             </TableCell>
                             <TableCell className="text-xs text-gray-600 py-2.5">{rfq.category || "—"}</TableCell>
-                            <TableCell className="py-2.5"><Chip status={rfq.status} /></TableCell>
+                            <TableCell className="py-2.5">
+                              <div className="flex items-center gap-1">
+                                <Chip status={rfq.status} />
+                                {rfq.sourcingType && rfq.sourcingType !== "RFQ" && (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                                    {rfq.sourcingType}
+                                  </span>
+                                )}
+                              </div>
+                            </TableCell>
                             {!isVendor && (
                               <TableCell className="py-2.5 text-center">
                                 {rfq.bidCount > 0 ? (
@@ -1188,11 +1228,13 @@ export default function RFQPage() {
             if (!o) {
               setSelectedRfq(null);
               setPrefillRequisitionId(undefined);
+              setSplitPrefill(null);
             }
           }}
           onSuccess={loadRFQs}
           initialData={selectedRfq}
           initialRequisitionId={prefillRequisitionId}
+          initialSplit={splitPrefill}
         />
 
         {/* ── RFQ Detail Dialog ──────────────────────────────────────────────── */}
@@ -1517,6 +1559,6 @@ export default function RFQPage() {
           </DialogContent>
         </Dialog>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

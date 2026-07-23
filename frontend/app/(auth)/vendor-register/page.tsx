@@ -58,7 +58,7 @@ function VendorRegisterForm() {
         email: form.email,
         password: form.password,
         phoneNumber: form.phoneNumber || undefined,
-        roleName: "VENDOR_ADMIN",
+        // Backend assigns the default vendor-family owner role when companyName is set
         tenantDomain: form.orgDomain.trim(),
         companyName: form.companyName.trim() || undefined,
       });

@@ -10,8 +10,8 @@ import {
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { RequireRole } from "@/components/require-role";
-import { useAuthStore } from "@/lib/auth-store";
+import { RequireAccess } from "@/components/require-role";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import { scoringApi, vendorApi, getCompanyNameMap } from "@/lib/api";
 import { displayVendorName } from "@/lib/display";
 import { useToast } from "@/hooks/use-toast";
@@ -61,8 +61,9 @@ type SortKey = "overallScore" | "timeliness" | "quality" | "cost" | "responsiven
 export default function PerformancePage() {
   const { toast } = useToast();
   const user = useAuthStore((state) => state.user);
+  const roleFamily = useAuthStore((state) => state.roleFamily);
   const hasRole = useAuthStore((state) => state.hasRole);
-  const isVendor = hasRole(["VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE"]);
+  const isVendor = isVendorRole(user?.role || user?.roleName, roleFamily);
 
   const [scores, setScores] = useState<VendorScore[]>([]);
   const [loading, setLoading] = useState(true);
@@ -208,7 +209,7 @@ export default function PerformancePage() {
   // Vendor self-view
   if (isVendor) {
     return (
-      <RequireRole allowedRoles={["VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "SUPER_ADMIN"]}>
+      <RequireAccess permission="scoring:read">
         <DashboardLayout>
           <div className="space-y-4">
             <div>
@@ -300,13 +301,13 @@ export default function PerformancePage() {
             )}
           </div>
         </DashboardLayout>
-      </RequireRole>
+      </RequireAccess>
     );
   }
 
-  // Admin / Manager / Officer / Auditor view
+  // Buyer / analyst view
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"]}>
+    <RequireAccess permission="scoring:read">
       <DashboardLayout>
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -604,6 +605,6 @@ export default function PerformancePage() {
           </DialogContent>
         </Dialog>
       </DashboardLayout>
-    </RequireRole>
+    </RequireAccess>
   );
 }

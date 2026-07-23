@@ -17,7 +17,7 @@ import {
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { poApi, getVendorNameMap, poStatusQuery, poTabQuery, resolveVendorIdsFromSearch } from "@/lib/api";
+import { poApi, changeOrderApi, getVendorNameMap, poStatusQuery, poTabQuery, resolveVendorIdsFromSearch } from "@/lib/api";
 import { displayVendorName, formatRfqRef } from "@/lib/display";
 import { useToast } from "@/hooks/use-toast";
 import { PODialog } from "./po-dialog";
@@ -25,14 +25,16 @@ import { PaginationControls } from "@/components/ui/pagination-controls";
 import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
 import { PoApprovalBadge } from "@/components/po-approval-badge";
 import { WorkflowNextStep } from "@/components/workflow-next-step";
-import { canRoleApprovePo } from "@/lib/po-approval";
+import { ProcurementAttachments } from "@/components/procurement-attachments";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { RequireRole } from "@/components/require-role";
+import { RequireAccess } from "@/components/require-role";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { useAuthStore } from "@/lib/auth-store";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Plus, Search, Filter, MoreHorizontal, Download, Loader2,
-  ShoppingCart, CheckCircle2, XCircle, AlertCircle, Clock,
+  ShoppingCart, CheckCircle2, XCircle, AlertCircle, Clock, FilePen,
 } from "lucide-react";
 
 interface PurchaseOrder {
@@ -48,6 +50,11 @@ interface PurchaseOrder {
   priority?: string;
   createdAt: string;
   deliveryDate?: string;
+  orderedQuantity?: number;
+  receivedQuantity?: number;
+  requiredApproverRole?: string | null;
+  currentApprovalLevel?: number | null;
+  workflowContext?: { autoApproved?: boolean; approvalMode?: string; currentLevel?: number; requiredMaxLevel?: number } | any;
 }
 
 function daysAgo(dateStr: string) {
@@ -70,6 +77,10 @@ function statusChip(status: string) {
     ? "bg-amber-100 text-amber-700"
     : s.includes("rejected")
     ? "bg-red-100 text-red-700"
+    : s.includes("partial")
+    ? "bg-sky-100 text-sky-700"
+    : s.includes("delivered")
+    ? "bg-emerald-50 text-emerald-800"
     : "bg-gray-100 text-gray-600";
   return (
     <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>
@@ -103,7 +114,21 @@ export default function ProcurementPage() {
   const canCreatePO = hasPermission("po:create");
   const canApprovePO = hasPermission("po:approve");
   const canRejectPO = hasPermission("po:reject");
+  const canChangeOrder = hasPermission("po:change-order");
+  const [coDialogOpen, setCoDialogOpen] = useState(false);
+  const [coTargetPO, setCoTargetPO] = useState<PurchaseOrder | null>(null);
+  const [coForm, setCoForm] = useState({ reason: "", proposedTotalAmount: "", proposedExpectedDeliveryDate: "", proposedCostCenter: "" });
+  const [coSaving, setCoSaving] = useState(false);
+  const [pendingChangeOrders, setPendingChangeOrders] = useState(0);
   const userRole = useAuthStore((state) => state.user?.role || state.user?.roleName);
+  const userRoleUpper = (userRole || "").toUpperCase();
+
+  function canUserApproveThisPO(po: PurchaseOrder) {
+    if (!canApprovePO) return false;
+    if (userRoleUpper === "SUPER_ADMIN") return true;
+    if (!po.requiredApproverRole) return true;
+    return userRoleUpper === String(po.requiredApproverRole).toUpperCase();
+  }
 
   const loadPurchaseOrders = useCallback(async (page = 0) => {
     try {
@@ -137,6 +162,8 @@ export default function ProcurementPage() {
           createdAt: po.createdAt || po.issueDate,
           deliveryDate: po.deliveryDate || po.expectedDeliveryDate,
           totalAmount: Number(po.totalAmount) || 0,
+          orderedQuantity: po.orderedQuantity != null ? Number(po.orderedQuantity) : undefined,
+          receivedQuantity: po.receivedQuantity != null ? Number(po.receivedQuantity) : undefined,
         };
       });
       setPurchaseOrders(normalised);
@@ -156,16 +183,27 @@ export default function ProcurementPage() {
   }, [searchQuery]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"])) return;
+    if (!hasPermission("po:read")) return;
     setCurrentPage(0);
   }, [debouncedSearch, statusFilter, activeTab]);
 
   useEffect(() => {
-    if (!hasRole(["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"])) return;
+    if (!hasPermission("po:read")) return;
     loadPurchaseOrders(currentPage);
   }, [currentPage, loadPurchaseOrders]);
 
   useListDeepLink(purchaseOrders, loading, (po) => setDetailPO(po), { paramNames: ["id"] });
+
+  const loadPendingChangeOrders = useCallback(() => {
+    if (!canChangeOrder) return;
+    changeOrderApi.listPending()
+      .then((list) => setPendingChangeOrders(list?.length || 0))
+      .catch(() => setPendingChangeOrders(0));
+  }, [canChangeOrder]);
+
+  useEffect(() => {
+    loadPendingChangeOrders();
+  }, [loadPendingChangeOrders]);
 
   useEffect(() => {
     const rfqId = searchParams.get("rfqId");
@@ -221,6 +259,42 @@ export default function ProcurementPage() {
 
   const isPending = (status: string) =>
     status?.toLowerCase().includes("pending") || status?.toLowerCase() === "draft";
+
+  const isAmendable = (status: string) =>
+    ["approved", "acknowledged", "issued"].includes(status?.toLowerCase() || "");
+
+  function openChangeOrder(po: PurchaseOrder) {
+    setCoTargetPO(po);
+    setCoForm({ reason: "", proposedTotalAmount: "", proposedExpectedDeliveryDate: "", proposedCostCenter: "" });
+    setCoDialogOpen(true);
+  }
+
+  async function handleCreateChangeOrder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!coTargetPO) return;
+    try {
+      setCoSaving(true);
+      const created = await changeOrderApi.create(coTargetPO.id, {
+        reason: coForm.reason,
+        proposedTotalAmount: coForm.proposedTotalAmount ? Number(coForm.proposedTotalAmount) : undefined,
+        proposedExpectedDeliveryDate: coForm.proposedExpectedDeliveryDate || undefined,
+        proposedCostCenter: coForm.proposedCostCenter || undefined,
+      });
+      await changeOrderApi.submit((created as any).id);
+      toast({ title: "Change order submitted", description: `Change #${(created as any).changeNumber ?? ""} sent for approval.` });
+      setCoDialogOpen(false);
+      setCoTargetPO(null);
+      loadPendingChangeOrders();
+    } catch (err) {
+      toast({
+        title: "Error",
+        description: err instanceof Error ? err.message : "Failed to submit change order",
+        variant: "destructive",
+      });
+    } finally {
+      setCoSaving(false);
+    }
+  }
 
   const pendingOrders = activeTab === "pending" ? purchaseOrders : purchaseOrders.filter((po) => isPending(po.status));
   const approvedOrders = activeTab === "approved" ? purchaseOrders : purchaseOrders.filter(
@@ -308,7 +382,15 @@ export default function ProcurementPage() {
               <TableCell>
                 <div className="flex flex-col items-start gap-0.5">
                   {statusChip(po.status)}
-                  <PoApprovalBadge amount={po.totalAmount} status={po.status} />
+                  <PoApprovalBadge
+                    amount={po.totalAmount}
+                    status={po.status}
+                    requiredApproverRole={po.requiredApproverRole}
+                    autoApproved={po.workflowContext?.autoApproved}
+                    approvalMode={po.workflowContext?.approvalMode}
+                    currentLevel={po.workflowContext?.currentLevel ?? po.currentApprovalLevel}
+                    maxLevel={po.workflowContext?.requiredMaxLevel}
+                  />
                 </div>
               </TableCell>
               {showDate && (
@@ -317,7 +399,7 @@ export default function ProcurementPage() {
                 </TableCell>
               )}
               <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
-                {showActions && isPending(po.status) && (canApprovePO || canRejectPO) ? (
+                {showActions && isPending(po.status) && (canUserApproveThisPO(po) || canRejectPO) ? (
                   <div className="flex items-center justify-end gap-1.5">
                     {canRejectPO && (
                       <Button
@@ -329,7 +411,7 @@ export default function ProcurementPage() {
                         Reject
                       </Button>
                     )}
-                    {canApprovePO && (
+                    {canUserApproveThisPO(po) && (
                       <Button
                         size="sm"
                         className="h-7 text-[11px] bg-emerald-600 hover:bg-emerald-700"
@@ -352,6 +434,26 @@ export default function ProcurementPage() {
                       {canCreatePO && (
                         <DropdownMenuItem onClick={() => { setSelectedPO(po); setDialogOpen(true); }}>
                           Edit Order
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem
+                        onClick={async () => {
+                          try {
+                            await poApi.downloadPdf(po.id, `${po.poNumber || "PO"}.pdf`);
+                          } catch (err) {
+                            toast({
+                              title: "Download failed",
+                              description: err instanceof Error ? err.message : "Could not download PDF",
+                              variant: "destructive",
+                            });
+                          }
+                        }}
+                      >
+                        <Download className="mr-1.5 h-3.5 w-3.5" /> Download PDF
+                      </DropdownMenuItem>
+                      {canChangeOrder && isAmendable(po.status) && (
+                        <DropdownMenuItem onClick={() => openChangeOrder(po)}>
+                          <FilePen className="mr-1.5 h-3.5 w-3.5" /> Change order
                         </DropdownMenuItem>
                       )}
                       {isPending(po.status) && (
@@ -381,14 +483,21 @@ export default function ProcurementPage() {
   }
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "SUPER_ADMIN"]}>
+    <RequireAccess permission="po:read">
       <DashboardLayout>
         <div className="space-y-4">
           <ProcurementPipelineBanner activeStep="po" />
           {/* Header */}
           <div className="flex items-center justify-between">
             <div>
-              <h1 className="text-xl font-semibold text-gray-900">PO Approval</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-semibold text-gray-900">PO Approval</h1>
+                {canChangeOrder && pendingChangeOrders > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-700 text-[10px] font-medium px-2 py-0.5">
+                    <FilePen className="h-3 w-3" /> {pendingChangeOrders} change order{pendingChangeOrders > 1 ? "s" : ""} pending
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-gray-500 mt-0.5">Create and approve purchase orders after RFQ award</p>
             </div>
             <div className="flex gap-2">
@@ -623,7 +732,16 @@ export default function ProcurementPage() {
                     <p className="text-gray-500">Status</p>
                     <div className="mt-0.5 flex flex-col items-start gap-0.5">
                       {statusChip(detailPO.status)}
-                      <PoApprovalBadge amount={detailPO.totalAmount} status={detailPO.status} className="max-w-none" />
+                      <PoApprovalBadge
+                        amount={detailPO.totalAmount}
+                        status={detailPO.status}
+                        requiredApproverRole={detailPO.requiredApproverRole}
+                        autoApproved={detailPO.workflowContext?.autoApproved}
+                        approvalMode={detailPO.workflowContext?.approvalMode}
+                        currentLevel={detailPO.workflowContext?.currentLevel ?? detailPO.currentApprovalLevel}
+                        maxLevel={detailPO.workflowContext?.requiredMaxLevel}
+                        className="max-w-none"
+                      />
                     </div>
                   </div>
                   <div><p className="text-gray-500">Vendor</p><p className="font-medium mt-0.5">{detailPO.companyName || "—"}</p></div>
@@ -631,6 +749,14 @@ export default function ProcurementPage() {
                   <div><p className="text-gray-500">Priority</p><p className="font-medium mt-0.5">{detailPO.priority || "—"}</p></div>
                   <div><p className="text-gray-500">Submitted</p><p className="font-medium mt-0.5">{detailPO.createdAt ? new Date(detailPO.createdAt).toLocaleDateString() : "—"}</p></div>
                   <div><p className="text-gray-500">Expected Delivery</p><p className="font-medium mt-0.5">{detailPO.deliveryDate ? new Date(detailPO.deliveryDate).toLocaleDateString() : "—"}</p></div>
+                  {(detailPO.orderedQuantity != null || detailPO.receivedQuantity != null) && (
+                    <div>
+                      <p className="text-gray-500">Receipt progress</p>
+                      <p className="font-medium mt-0.5">
+                        {detailPO.receivedQuantity ?? 0} / {detailPO.orderedQuantity ?? 0} received
+                      </p>
+                    </div>
+                  )}
                   {detailPO.rfqId && (
                     <div>
                       <p className="text-gray-500">Linked RFQ</p>
@@ -641,7 +767,12 @@ export default function ProcurementPage() {
                 {(detailPO.description || detailPO.title) && (
                   <div><p className="text-gray-500 mb-0.5">Description</p><p className="text-gray-700">{detailPO.description || detailPO.title}</p></div>
                 )}
-                {isPending(detailPO.status) && !canRoleApprovePo(detailPO.totalAmount, userRole) && (
+                <ProcurementAttachments
+                  entityType="PURCHASE_ORDER"
+                  entityId={detailPO.id}
+                  canUpload={canCreatePO}
+                />
+                {isPending(detailPO.status) && detailPO.requiredApproverRole && userRoleUpper !== "SUPER_ADMIN" && userRoleUpper !== String(detailPO.requiredApproverRole).toUpperCase() && (
                   <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
                     Your role cannot approve this amount. A Manager or Director must review it.
                   </p>
@@ -657,11 +788,76 @@ export default function ProcurementPage() {
               </div>
             )}
             <DialogFooter>
-              <Button variant="outline" size="sm" onClick={() => setDetailPO(null)}>Close</Button>
+            <Button variant="outline" size="sm" onClick={() => setDetailPO(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={coDialogOpen} onOpenChange={(o) => { setCoDialogOpen(o); if (!o) setCoTargetPO(null); }}>
+        <DialogContent className="sm:max-w-[480px] rounded">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold">Change Order — {coTargetPO?.poNumber}</DialogTitle>
+            <DialogDescription className="text-xs">
+              Propose an amendment to this purchase order. Submitting sends it for approval immediately.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateChangeOrder} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">Reason *</Label>
+              <Textarea
+                value={coForm.reason}
+                onChange={(e) => setCoForm({ ...coForm, reason: e.target.value })}
+                placeholder="Why is this PO changing?"
+                rows={2}
+                required
+                className="text-xs border-gray-200 resize-none"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">New Total Amount</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={coForm.proposedTotalAmount}
+                  onChange={(e) => setCoForm({ ...coForm, proposedTotalAmount: e.target.value })}
+                  placeholder={coTargetPO ? String(coTargetPO.totalAmount) : "0.00"}
+                  className="h-8 text-xs border-gray-200"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">New Expected Delivery</Label>
+                <Input
+                  type="date"
+                  value={coForm.proposedExpectedDeliveryDate}
+                  onChange={(e) => setCoForm({ ...coForm, proposedExpectedDeliveryDate: e.target.value })}
+                  className="h-8 text-xs border-gray-200"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">New Cost Center</Label>
+              <Input
+                value={coForm.proposedCostCenter}
+                onChange={(e) => setCoForm({ ...coForm, proposedCostCenter: e.target.value })}
+                placeholder="Leave blank to keep current"
+                className="h-8 text-xs border-gray-200"
+              />
+            </div>
+            <DialogFooter className="gap-2 sm:gap-0 pt-1">
+              <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={() => setCoDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" className="h-8 text-xs" disabled={coSaving}>
+                {coSaving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Submit Change Order
+              </Button>
             </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </DashboardLayout>
-    </RequireRole>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </DashboardLayout>
+    </RequireAccess>
   );
 }

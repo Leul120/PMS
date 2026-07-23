@@ -8,7 +8,7 @@ import { notificationApi } from "@/lib/api";
 import { resolveNotificationRoute, isNotificationUnread } from "@/lib/notification-routes";
 import { useToast } from "@/hooks/use-toast";
 import { useAuthStore } from "@/lib/auth-store";
-import { RequireRole } from "@/components/require-role";
+import { RequireAuth } from "@/components/require-role";
 import {
   Bell,
   CheckCircle2,
@@ -170,7 +170,7 @@ export default function NotificationsPage() {
   }
 
   return (
-    <RequireRole allowedRoles={["ADMIN", "OFFICER", "MANAGER", "DIRECTOR", "AUDITOR", "REQUESTER", "VENDOR_ADMIN", "VENDOR_SALES", "VENDOR_FINANCE", "VENDOR_LOGISTICS", "SUPER_ADMIN"]}>
+    <RequireAuth>
     <DashboardLayout>
       <div className="space-y-4">
         <div className="flex items-center justify-between">
@@ -282,6 +282,6 @@ export default function NotificationsPage() {
         </div>
       </div>
     </DashboardLayout>
-    </RequireRole>
+    </RequireAuth>
   );
 }
