@@ -135,6 +135,7 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_HEAP_OPTS: "-Xmx512M -Xms256M"
     healthcheck:
       test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "kafka:29092"]
       interval: 10s
@@ -301,6 +302,7 @@ services:
       - SMTP_USERNAME=${SMTP_USERNAME:-}
       - SMTP_PASSWORD=${SMTP_PASSWORD:-}
       - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000}
+      - DEMO_SEED_ENABLED=${DEMO_SEED_ENABLED:-true}
     depends_on:
       postgres-auth:
         condition: service_started
@@ -355,6 +357,7 @@ services:
       - REDIS_PORT=6379
       - AUTH_SERVICE_URL=http://auth-service:8081
       - VENDOR_SERVICE_URL=http://vendor-service:8082
+      - SCORING_SERVICE_URL=http://scoring-service:8086
       - JWT_SECRET=${JWT_SECRET:-procurement-secret-key-for-docker-deployment-min32chars}
     depends_on:
       postgres-rfq:
@@ -420,6 +423,7 @@ services:
       - REDIS_PORT=6379
       - AUTH_SERVICE_URL=http://auth-service:8081
       - PROCUREMENT_SERVICE_URL=http://procurement-service:8084
+      - VENDOR_SERVICE_URL=http://vendor-service:8082
       - JWT_SECRET=${JWT_SECRET:-procurement-secret-key-for-docker-deployment-min32chars}
     depends_on:
       postgres-delivery:
@@ -492,10 +496,17 @@ services:
       - SPRING_DATASOURCE_USERNAME=postgres
       - SPRING_DATASOURCE_PASSWORD=secret
       - AUTH_SERVICE_URL=http://auth-service:8081
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
       - JWT_SECRET=${JWT_SECRET:-procurement-secret-key-for-docker-deployment-min32chars}
+      - INVENTORY_LOW_STOCK_CHECK_MS=${INVENTORY_LOW_STOCK_CHECK_MS:-3600000}
     depends_on:
-      - postgres-inventory
-      - auth-service
+      postgres-inventory:
+        condition: service_started
+      auth-service:
+        condition: service_started
+      kafka:
+        condition: service_healthy
     networks:
       - procurement-network
 
@@ -509,6 +520,8 @@ services:
       - SPRING_PROFILES_ACTIVE=docker
       - REDIS_HOST=redis-analytics
       - REDIS_PORT=6379
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
       - AUTH_SERVICE_URL=http://auth-service:8081
       - VENDOR_SERVICE_URL=http://vendor-service:8082
       - PROCUREMENT_SERVICE_URL=http://procurement-service:8084
@@ -516,12 +529,20 @@ services:
       - DELIVERY_INVOICE_SERVICE_URL=http://delivery-invoice-service:8085
       - JWT_SECRET=${JWT_SECRET:-procurement-secret-key-for-docker-deployment-min32chars}
     depends_on:
-      - redis-analytics
-      - auth-service
-      - vendor-service
-      - procurement-service
-      - scoring-service
-      - delivery-invoice-service
+      redis-analytics:
+        condition: service_started
+      auth-service:
+        condition: service_started
+      vendor-service:
+        condition: service_started
+      procurement-service:
+        condition: service_started
+      scoring-service:
+        condition: service_started
+      delivery-invoice-service:
+        condition: service_started
+      kafka:
+        condition: service_healthy
     networks:
       - procurement-network
 
