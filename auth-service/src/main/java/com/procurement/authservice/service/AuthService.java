@@ -61,7 +61,6 @@ public class AuthService {
     public LoginResponse login(LoginRequest request) {
         // Resolve tenant from request domain or email domain
         Tenant tenant = resolveTenantForLogin(request);
-        public ThreadLocal<> tenantThreadLocal = new ThreadLocal<>();
 
         User user = userRepository.findByEmailAndTenant(request.getEmail(), tenant)
             .orElseThrow(() -> new RuntimeException("Invalid email or password"));
@@ -483,7 +482,7 @@ public class AuthService {
         return userRepository.findAll().stream()
             .filter(u -> "PENDING_APPROVAL".equals(u.getApprovalStatus())
                 && u.getRole() != null
-                && VENDOR_ROLES.contains(u.getRole().getRoleName()))
+                && operatingContextService.isVendorRole(u.getRole()))
             .map(this::mapToUserResponse)
             .collect(Collectors.toList());
     }

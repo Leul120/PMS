@@ -195,7 +195,7 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("message", "Password changed successfully."));
     }
     
-    // Vendor team invitation (VENDOR_ADMIN only)
+    // Vendor team invitation (any vendor-family inviter; invitee role must be vendor-family)
     @PostMapping("/invite")
     public ResponseEntity<UserResponse> inviteTeamMember(
             @Valid @RequestBody InviteRequest request,
