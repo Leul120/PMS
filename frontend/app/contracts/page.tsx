@@ -22,25 +22,30 @@ import {
 import { RequireAccess } from "@/components/require-role";
 import { useAuthStore } from "@/lib/auth-store";
 import { useToast } from "@/hooks/use-toast";
-import { contractApi, vendorApi, type ContractDto } from "@/lib/api";
+import { formatMoney, getOrgFormatSettings } from "@/lib/format";
+import { StatusChip } from "@/components/status-chip";
+import {
+  contractApi, vendorApi,
+  type ContractAmendmentDto, type ContractDto,
+} from "@/lib/api";
 import {
   FileSignature, Loader2, MoreHorizontal, Plus, Search, XCircle,
 } from "lucide-react";
 
-const STATUS_STYLES: Record<string, string> = {
-  DRAFT: "bg-gray-100 text-gray-600",
-  ACTIVE: "bg-emerald-100 text-emerald-700",
-  EXPIRED: "bg-amber-100 text-amber-700",
-  CANCELLED: "bg-red-100 text-red-700",
+
+type LineForm = {
+  id?: number;
+  itemCode: string;
+  itemName: string;
+  quantity: string;
+  unitPrice: string;
+  baselineUnitPrice: string;
+  unit: string;
 };
 
-function StatusBadge({ status }: { status: string }) {
-  const cls = STATUS_STYLES[status] || "bg-gray-100 text-gray-600";
-  return (
-    <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>
-      {status}
-    </span>
-  );
+
+function emptyLine(): LineForm {
+  return { itemCode: "", itemName: "", quantity: "1", unitPrice: "", baselineUnitPrice: "", unit: "EA" };
 }
 
 function emptyForm() {
@@ -51,11 +56,16 @@ function emptyForm() {
     startDate: "",
     endDate: "",
     totalValue: "",
-    currency: "USD",
+    currency: getOrgFormatSettings().currency || "USD",
     costCenter: "",
     glAccount: "",
     notes: "",
+    lines: [emptyLine()] as LineForm[],
   };
+}
+
+function money(currency: string | undefined, n: number | undefined) {
+  return formatMoney(n, currency);
 }
 
 export default function ContractsPage() {
@@ -68,6 +78,12 @@ export default function ContractsPage() {
   const [formData, setFormData] = useState(emptyForm());
   const [saving, setSaving] = useState(false);
   const [actionId, setActionId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<ContractDto | null>(null);
+  const [amendments, setAmendments] = useState<ContractAmendmentDto[]>([]);
+  const [amendOpen, setAmendOpen] = useState(false);
+  const [amendTarget, setAmendTarget] = useState<ContractDto | null>(null);
+  const [amendReason, setAmendReason] = useState("");
+  const [amendForm, setAmendForm] = useState(emptyForm());
   const { toast } = useToast();
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const canManage = hasPermission("contracts:manage");
@@ -115,10 +131,33 @@ export default function ContractsPage() {
     );
   });
 
+  function parseLines(lines: LineForm[]) {
+    return lines
+      .filter((l) => l.itemName.trim() && l.unitPrice && Number(l.quantity) > 0)
+      .map((l) => ({
+        id: l.id,
+        itemCode: l.itemCode.trim() || undefined,
+        itemName: l.itemName.trim(),
+        quantity: parseInt(l.quantity, 10) || 1,
+        unitPrice: parseFloat(l.unitPrice),
+        baselineUnitPrice: l.baselineUnitPrice ? parseFloat(l.baselineUnitPrice) : undefined,
+        unit: l.unit || "EA",
+      }));
+  }
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     if (!formData.vendorId) {
       toast({ title: "Vendor required", description: "Select a vendor for this contract.", variant: "destructive" });
+      return;
+    }
+    const lines = parseLines(formData.lines);
+    if (lines.length === 0 && !formData.totalValue) {
+      toast({
+        title: "Value required",
+        description: "Add catalog lines or enter a total value.",
+        variant: "destructive",
+      });
       return;
     }
     try {
@@ -129,11 +168,12 @@ export default function ContractsPage() {
         contractNumber: formData.contractNumber || undefined,
         startDate: formData.startDate || undefined,
         endDate: formData.endDate || undefined,
-        totalValue: parseFloat(formData.totalValue),
+        totalValue: lines.length === 0 ? parseFloat(formData.totalValue) : undefined,
         currency: formData.currency || undefined,
         costCenter: formData.costCenter || undefined,
         glAccount: formData.glAccount || undefined,
         notes: formData.notes || undefined,
+        lines: lines.length > 0 ? lines : undefined,
       });
       toast({ title: "Contract created", description: "Activate it once ready to release purchase orders." });
       setDialogOpen(false);
@@ -143,6 +183,93 @@ export default function ContractsPage() {
       toast({
         title: "Error",
         description: err instanceof Error ? err.message : "Failed to create contract",
+        variant: "destructive",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function openDetail(c: ContractDto) {
+    try {
+      const full = await contractApi.get(c.id);
+      setDetail(full);
+      const hist = await contractApi.listAmendments(c.id).catch(() => []);
+      setAmendments(Array.isArray(hist) ? hist : []);
+    } catch {
+      setDetail(c);
+      setAmendments([]);
+    }
+  }
+
+  async function openAmend(c: ContractDto) {
+    let source = c;
+    try {
+      source = await contractApi.get(c.id);
+    } catch { /* use list row */ }
+    setAmendTarget(source);
+    setAmendReason("");
+    setAmendForm({
+      ...emptyForm(),
+      title: source.title || "",
+      vendorId: String(source.vendorId),
+      startDate: source.startDate ? String(source.startDate).slice(0, 10) : "",
+      endDate: source.endDate ? String(source.endDate).slice(0, 10) : "",
+      totalValue: String(source.totalValue ?? ""),
+      currency: source.currency || "USD",
+      costCenter: source.costCenter || "",
+      glAccount: source.glAccount || "",
+      notes: source.notes || "",
+      lines: (source.lines?.length
+        ? source.lines.map((l) => ({
+            id: l.id,
+            itemCode: l.itemCode || "",
+            itemName: l.itemName || "",
+            quantity: String(l.quantity ?? 1),
+            unitPrice: String(l.unitPrice ?? ""),
+            baselineUnitPrice: l.baselineUnitPrice != null ? String(l.baselineUnitPrice) : "",
+            unit: l.unit || "EA",
+          }))
+        : [emptyLine()]),
+    });
+    setAmendOpen(true);
+  }
+
+  async function handleAmend(e: React.FormEvent) {
+    e.preventDefault();
+    if (!amendTarget) return;
+    if (!amendReason.trim()) {
+      toast({ title: "Reason required", description: "Describe why this amendment is needed.", variant: "destructive" });
+      return;
+    }
+    const lines = parseLines(amendForm.lines);
+    try {
+      setSaving(true);
+      await contractApi.amend(amendTarget.id, {
+        reason: amendReason.trim(),
+        title: amendForm.title || undefined,
+        startDate: amendForm.startDate || undefined,
+        endDate: amendForm.endDate || undefined,
+        totalValue: lines.length === 0 && amendForm.totalValue
+          ? parseFloat(amendForm.totalValue)
+          : undefined,
+        currency: amendForm.currency || undefined,
+        costCenter: amendForm.costCenter || undefined,
+        glAccount: amendForm.glAccount || undefined,
+        notes: amendForm.notes || undefined,
+        lines: lines.length > 0 ? lines : undefined,
+      });
+      toast({ title: "Contract amended", description: `Now at version ${(amendTarget.amendmentVersion || 1) + 1}.` });
+      setAmendOpen(false);
+      setAmendTarget(null);
+      loadContracts();
+      if (detail?.id === amendTarget.id) {
+        openDetail(amendTarget);
+      }
+    } catch (err) {
+      toast({
+        title: "Amend failed",
+        description: err instanceof Error ? err.message : "Could not amend contract",
         variant: "destructive",
       });
     } finally {
@@ -184,6 +311,120 @@ export default function ContractsPage() {
     }
   }
 
+  function LineEditor({
+    lines,
+    onChange,
+  }: {
+    lines: LineForm[];
+    onChange: (lines: LineForm[]) => void;
+  }) {
+    return (
+      <div className="space-y-2 rounded border border-gray-100 p-3">
+        <div className="flex items-center justify-between">
+          <Label className="text-xs font-medium">Catalog lines</Label>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 text-[10px]"
+            onClick={() => onChange([...lines, emptyLine()])}
+          >
+            <Plus className="h-3 w-3 mr-1" /> Add line
+          </Button>
+        </div>
+        <p className="text-[10px] text-gray-400">
+          Optional SKUs. Baseline (list) price enables savings vs contracted price.
+        </p>
+        {lines.map((line, idx) => (
+          <div key={line.id ?? idx} className="grid grid-cols-12 gap-1.5 items-end">
+            <div className="col-span-2 space-y-1">
+              <Label className="text-[10px] text-gray-400">Code</Label>
+              <Input
+                className="h-7 text-[11px]"
+                value={line.itemCode}
+                onChange={(e) => {
+                  const next = [...lines];
+                  next[idx] = { ...line, itemCode: e.target.value };
+                  onChange(next);
+                }}
+              />
+            </div>
+            <div className="col-span-3 space-y-1">
+              <Label className="text-[10px] text-gray-400">Name</Label>
+              <Input
+                className="h-7 text-[11px]"
+                value={line.itemName}
+                onChange={(e) => {
+                  const next = [...lines];
+                  next[idx] = { ...line, itemName: e.target.value };
+                  onChange(next);
+                }}
+              />
+            </div>
+            <div className="col-span-1 space-y-1">
+              <Label className="text-[10px] text-gray-400">Qty</Label>
+              <Input
+                type="number"
+                min="1"
+                className="h-7 text-[11px]"
+                value={line.quantity}
+                onChange={(e) => {
+                  const next = [...lines];
+                  next[idx] = { ...line, quantity: e.target.value };
+                  onChange(next);
+                }}
+              />
+            </div>
+            <div className="col-span-2 space-y-1">
+              <Label className="text-[10px] text-gray-400">Price</Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                className="h-7 text-[11px]"
+                value={line.unitPrice}
+                onChange={(e) => {
+                  const next = [...lines];
+                  next[idx] = { ...line, unitPrice: e.target.value };
+                  onChange(next);
+                }}
+              />
+            </div>
+            <div className="col-span-3 space-y-1">
+              <Label className="text-[10px] text-gray-400">Baseline</Label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                className="h-7 text-[11px]"
+                placeholder="List $"
+                value={line.baselineUnitPrice}
+                onChange={(e) => {
+                  const next = [...lines];
+                  next[idx] = { ...line, baselineUnitPrice: e.target.value };
+                  onChange(next);
+                }}
+              />
+            </div>
+            <div className="col-span-1">
+              {lines.length > 1 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 w-7 p-0 text-gray-400"
+                  onClick={() => onChange(lines.filter((_, i) => i !== idx))}
+                >
+                  <XCircle className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <RequireAccess permission="contracts:read" anyOf={["contracts:manage"]}>
       <DashboardLayout>
@@ -192,7 +433,7 @@ export default function ContractsPage() {
             <div>
               <h1 className="text-xl font-semibold text-gray-900">Contracts</h1>
               <p className="text-xs text-gray-500 mt-0.5">
-                Standing vendor agreements that purchase orders can be released against
+                Standing vendor agreements with amendments and savings tracking
               </p>
             </div>
             {canManage && (
@@ -237,6 +478,7 @@ export default function ContractsPage() {
                   <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Vendor</TableHead>
                   <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Value</TableHead>
                   <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Remaining</TableHead>
+                  <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Savings</TableHead>
                   <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Status</TableHead>
                   <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Term</TableHead>
                   {canManage && (
@@ -246,11 +488,11 @@ export default function ContractsPage() {
               </TableHeader>
               <TableBody>
                 {loading ? (
-                  <TableRow><TableCell colSpan={7} className="text-center py-12">
+                  <TableRow><TableCell colSpan={8} className="text-center py-12">
                     <Loader2 className="h-5 w-5 animate-spin mx-auto text-gray-400" />
                   </TableCell></TableRow>
                 ) : filtered.length === 0 ? (
-                  <TableRow><TableCell colSpan={7} className="text-center py-12">
+                  <TableRow><TableCell colSpan={8} className="text-center py-12">
                     <FileSignature className="h-6 w-6 text-gray-300 mx-auto mb-2" />
                     <p className="text-xs font-medium text-gray-500">No contracts found.</p>
                     <p className="text-[10px] text-gray-400 mt-0.5">
@@ -258,26 +500,42 @@ export default function ContractsPage() {
                     </p>
                   </TableCell></TableRow>
                 ) : filtered.map((c) => (
-                  <TableRow key={c.id} className="hover:bg-gray-50 transition-colors">
+                  <TableRow
+                    key={c.id}
+                    className="hover:bg-gray-50 transition-colors cursor-pointer"
+                    onClick={() => openDetail(c)}
+                  >
                     <TableCell className="py-2.5">
                       <p className="text-xs font-medium font-mono">{c.contractNumber}</p>
                       <p className="text-[10px] text-gray-400 truncate max-w-[180px]">{c.title}</p>
+                      <p className="text-[10px] text-indigo-600 mt-0.5">
+                        v{c.amendmentVersion || 1}
+                        {(c.lines?.length ?? 0) > 0 ? ` · ${c.lines!.length} line${c.lines!.length !== 1 ? "s" : ""}` : ""}
+                      </p>
                     </TableCell>
                     <TableCell className="text-xs text-gray-600 py-2.5">{c.vendorName || `Vendor #${c.vendorId}`}</TableCell>
                     <TableCell className="text-xs font-semibold text-gray-900 py-2.5">
-                      {c.currency} {Number(c.totalValue || 0).toLocaleString()}
+                      {money(c.currency, c.totalValue)}
                     </TableCell>
                     <TableCell className="text-xs text-gray-600 py-2.5">
-                      {c.currency} {Number(c.remainingValue || 0).toLocaleString()}
+                      {money(c.currency, c.remainingValue)}
                     </TableCell>
-                    <TableCell className="py-2.5"><StatusBadge status={c.status} /></TableCell>
+                    <TableCell className="text-xs py-2.5">
+                      <p className="text-emerald-700 font-medium">
+                        {Number(c.realizedSavings || 0) > 0 ? money(c.currency, c.realizedSavings) : "—"}
+                      </p>
+                      {Number(c.potentialSavings || 0) > 0 && (
+                        <p className="text-[10px] text-gray-400">potential {money(c.currency, c.potentialSavings)}</p>
+                      )}
+                    </TableCell>
+                    <TableCell className="py-2.5"><StatusChip status={c.status} /></TableCell>
                     <TableCell className="text-[10px] text-gray-500 py-2.5">
                       {c.startDate ? new Date(c.startDate).toLocaleDateString() : "—"}
                       {" – "}
                       {c.endDate ? new Date(c.endDate).toLocaleDateString() : "—"}
                     </TableCell>
                     {canManage && (
-                      <TableCell className="py-2.5 text-right">
+                      <TableCell className="py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
@@ -287,6 +545,9 @@ export default function ContractsPage() {
                           <DropdownMenuContent align="end" className="text-xs">
                             <DropdownMenuLabel className="text-xs">Actions</DropdownMenuLabel>
                             <DropdownMenuSeparator />
+                            <DropdownMenuItem className="text-xs" onClick={() => openDetail(c)}>
+                              View details
+                            </DropdownMenuItem>
                             {(c.status === "DRAFT" || c.status === "EXPIRED") && (
                               <DropdownMenuItem
                                 className="text-xs"
@@ -294,6 +555,11 @@ export default function ContractsPage() {
                                 onClick={() => handleActivate(c.id)}
                               >
                                 Activate
+                              </DropdownMenuItem>
+                            )}
+                            {c.status === "ACTIVE" && (
+                              <DropdownMenuItem className="text-xs" onClick={() => openAmend(c)}>
+                                Amend
                               </DropdownMenuItem>
                             )}
                             {c.status !== "CANCELLED" && (
@@ -339,37 +605,36 @@ export default function ContractsPage() {
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium">Vendor *</Label>
                   <Select value={formData.vendorId} onValueChange={(v) => setFormData({ ...formData, vendorId: v })}>
-                    <SelectTrigger className="h-8 text-xs border-gray-200">
+                    <SelectTrigger className="h-8 text-xs">
                       <SelectValue placeholder="Select vendor" />
                     </SelectTrigger>
                     <SelectContent>
                       {vendors.map((v) => (
-                        <SelectItem key={v.id} value={v.id} className="text-xs">{v.name}</SelectItem>
+                        <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">Contract Number</Label>
+                  <Label className="text-xs font-medium">Contract #</Label>
                   <Input
                     value={formData.contractNumber}
                     onChange={(e) => setFormData({ ...formData, contractNumber: e.target.value })}
-                    placeholder="Auto-generated if blank"
+                    placeholder="Auto if blank"
                     className="h-8 text-xs border-gray-200"
                   />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">Total Value *</Label>
+                  <Label className="text-xs font-medium">Total Value</Label>
                   <Input
                     type="number"
                     min="0"
                     step="0.01"
                     value={formData.totalValue}
                     onChange={(e) => setFormData({ ...formData, totalValue: e.target.value })}
-                    placeholder="0.00"
-                    required
+                    required={!formData.lines.some((l) => l.itemName.trim())}
                     className="h-8 text-xs border-gray-200"
                   />
                 </div>
@@ -384,6 +649,10 @@ export default function ContractsPage() {
                   />
                 </div>
               </div>
+              <LineEditor
+                lines={formData.lines}
+                onChange={(lines) => setFormData({ ...formData, lines })}
+              />
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium">Start Date</Label>
@@ -438,6 +707,202 @@ export default function ContractsPage() {
                 <Button type="submit" size="sm" className="h-8 text-xs" disabled={saving}>
                   {saving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                   Create Contract
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
+          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto rounded">
+            <DialogHeader>
+              <DialogTitle className="text-sm font-semibold font-mono">{detail?.contractNumber}</DialogTitle>
+              <DialogDescription className="text-xs">
+                {detail?.title} · v{detail?.amendmentVersion || 1}
+              </DialogDescription>
+            </DialogHeader>
+            {detail && (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-gray-500">Vendor</p>
+                    <p className="font-medium mt-0.5">{detail.vendorName || `Vendor #${detail.vendorId}`}</p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Status</p>
+                    <div className="mt-0.5"><StatusChip status={detail.status} /></div>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Total / Remaining</p>
+                    <p className="font-medium mt-0.5">
+                      {money(detail.currency, detail.totalValue)} / {money(detail.currency, detail.remainingValue)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Savings</p>
+                    <p className="font-medium text-emerald-700 mt-0.5">
+                      Realized {money(detail.currency, detail.realizedSavings)}
+                    </p>
+                    {Number(detail.potentialSavings || 0) > 0 && (
+                      <p className="text-[10px] text-gray-400">
+                        Potential {money(detail.currency, detail.potentialSavings)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {(detail.lines?.length ?? 0) > 0 && (
+                  <div>
+                    <p className="text-gray-500 mb-1">Catalog lines</p>
+                    <div className="border rounded divide-y">
+                      {detail.lines!.map((l) => (
+                        <div key={l.id ?? l.lineNumber} className="px-2 py-1.5 flex justify-between gap-2">
+                          <span>
+                            {l.itemName} × {l.quantity}
+                            <span className="text-gray-400 ml-1">
+                              (open {l.remainingQuantity ?? l.quantity})
+                            </span>
+                            {l.baselineUnitPrice != null && (
+                              <span className="text-[10px] text-gray-400 block">
+                                list {l.baselineUnitPrice} → contract {l.unitPrice}
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-medium text-right">
+                            {money(detail.currency, l.lineTotal)}
+                            {Number(l.potentialSavings || 0) > 0 && (
+                              <span className="block text-[10px] text-emerald-600">
+                                save {money(detail.currency, l.potentialSavings)}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {amendments.length > 0 && (
+                  <div>
+                    <p className="text-gray-500 mb-1">Amendment history</p>
+                    <div className="border rounded divide-y">
+                      {amendments.map((a) => (
+                        <div key={a.id} className="px-2 py-1.5">
+                          <div className="flex justify-between gap-2">
+                            <span className="font-medium">v{a.amendmentVersion}</span>
+                            <span className="text-gray-400">
+                              {a.amendedAt ? new Date(a.amendedAt).toLocaleString() : "—"}
+                            </span>
+                          </div>
+                          <p className="text-gray-600 mt-0.5">{a.reason}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            <DialogFooter className="gap-2 sm:gap-0">
+              {detail?.status === "ACTIVE" && canManage && (
+                <Button
+                  size="sm"
+                  className="text-xs"
+                  onClick={() => {
+                    openAmend(detail);
+                    setDetail(null);
+                  }}
+                >
+                  Amend
+                </Button>
+              )}
+              <Button variant="outline" size="sm" className="text-xs" onClick={() => setDetail(null)}>
+                Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={amendOpen} onOpenChange={(o) => !o && setAmendOpen(false)}>
+          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto rounded">
+            <DialogHeader>
+              <DialogTitle className="text-sm font-semibold">
+                Amend {amendTarget?.contractNumber}
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Snapshots the current contract, bumps the version, and preserves released quantities.
+              </DialogDescription>
+            </DialogHeader>
+            <form onSubmit={handleAmend} className="space-y-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Reason *</Label>
+                <Textarea
+                  value={amendReason}
+                  onChange={(e) => setAmendReason(e.target.value)}
+                  rows={2}
+                  required
+                  placeholder="e.g. Extend term and adjust catalog pricing"
+                  className="text-xs border-gray-200 resize-none"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Title</Label>
+                <Input
+                  value={amendForm.title}
+                  onChange={(e) => setAmendForm({ ...amendForm, title: e.target.value })}
+                  className="h-8 text-xs border-gray-200"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">Start Date</Label>
+                  <Input
+                    type="date"
+                    value={amendForm.startDate}
+                    onChange={(e) => setAmendForm({ ...amendForm, startDate: e.target.value })}
+                    className="h-8 text-xs border-gray-200"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">End Date</Label>
+                  <Input
+                    type="date"
+                    value={amendForm.endDate}
+                    onChange={(e) => setAmendForm({ ...amendForm, endDate: e.target.value })}
+                    className="h-8 text-xs border-gray-200"
+                  />
+                </div>
+              </div>
+              {(amendTarget?.lines?.length ?? 0) === 0 && (
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-medium">Total Value</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={amendForm.totalValue}
+                    onChange={(e) => setAmendForm({ ...amendForm, totalValue: e.target.value })}
+                    className="h-8 text-xs border-gray-200"
+                  />
+                </div>
+              )}
+              <LineEditor
+                lines={amendForm.lines}
+                onChange={(lines) => setAmendForm({ ...amendForm, lines })}
+              />
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Notes</Label>
+                <Textarea
+                  value={amendForm.notes}
+                  onChange={(e) => setAmendForm({ ...amendForm, notes: e.target.value })}
+                  rows={2}
+                  className="text-xs border-gray-200 resize-none"
+                />
+              </div>
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={() => setAmendOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" className="h-8 text-xs" disabled={saving}>
+                  {saving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                  Apply Amendment
                 </Button>
               </DialogFooter>
             </form>

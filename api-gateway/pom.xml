@@ -31,6 +31,25 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-cache</artifactId>
         </dependency>
+
+        <!-- Spring Boot AOP for SynapseAspect -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
+        <!-- AI-Synapse SDK -->
+        <dependency>
+            <groupId>com.aisynapse</groupId>
+            <artifactId>aisynapse-sdk-java</artifactId>
+            <version>1.0.0</version>
+        </dependency>
+        <!-- Servlet API for SynapseFilter -->
+        <dependency>
+            <groupId>jakarta.servlet</groupId>
+            <artifactId>jakarta.servlet-api</artifactId>
+            <version>6.0.0</version>
+            <scope>provided</scope>
+        </dependency>
     </dependencies>
     <dependencyManagement>
         <dependencies>

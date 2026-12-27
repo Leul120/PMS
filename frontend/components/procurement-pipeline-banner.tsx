@@ -7,24 +7,37 @@ import { ChevronRight } from "lucide-react";
 export type PipelineStep =
   | "requisition"
   | "rfq"
-  | "award"
-  | "po"
-  | "fulfillment"
+  | "orders"
   | "delivery"
-  | "invoice";
+  | "invoice"
+  | "inventory";
 
 const STEPS: { id: PipelineStep; label: string; href: string }[] = [
-  { id: "requisition", label: "Requisition", href: "/requisitions" },
-  { id: "rfq", label: "RFQ & Bids", href: "/rfq" },
-  { id: "award", label: "Award", href: "/rfq" },
-  { id: "po", label: "PO Approval", href: "/procurement" },
-  { id: "fulfillment", label: "Order Tracking", href: "/orders" },
-  { id: "delivery", label: "Deliveries", href: "/deliveries" },
-  { id: "invoice", label: "Invoices", href: "/invoices" },
+  { id: "requisition", label: "Request", href: "/requisitions" },
+  { id: "rfq", label: "Source", href: "/rfq" },
+  { id: "orders", label: "Orders", href: "/orders" },
+  { id: "delivery", label: "Receive", href: "/deliveries" },
+  { id: "invoice", label: "Pay", href: "/invoices" },
+  { id: "inventory", label: "Stock", href: "/inventory" },
 ];
 
-export function ProcurementPipelineBanner({ activeStep }: { activeStep: PipelineStep }) {
-  const activeIdx = STEPS.findIndex((s) => s.id === activeStep);
+/** @deprecated Use PipelineStep "orders" — kept for call sites during migration. */
+export type LegacyPipelineStep = "award" | "po" | "fulfillment";
+
+function resolveActive(activeStep: PipelineStep | LegacyPipelineStep): PipelineStep {
+  if (activeStep === "award" || activeStep === "po" || activeStep === "fulfillment") {
+    return "orders";
+  }
+  return activeStep;
+}
+
+export function ProcurementPipelineBanner({
+  activeStep,
+}: {
+  activeStep: PipelineStep | LegacyPipelineStep;
+}) {
+  const resolved = resolveActive(activeStep);
+  const activeIdx = STEPS.findIndex((s) => s.id === resolved);
 
   return (
     <nav

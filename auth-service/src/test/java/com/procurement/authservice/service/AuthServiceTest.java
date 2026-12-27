@@ -54,7 +54,7 @@ class AuthServiceTest {
                 .subscriptionPlan(Tenant.SubscriptionPlan.PRO)
                 .build();
 
-        vendorRole = new Role(1L, "VENDOR", "READ");
+        vendorRole = new Role(1L, "VENDOR", "READ", com.procurement.authservice.domain.RoleFamily.VENDOR);
 
         activeUser = new User();
         activeUser.setUserId(10L);

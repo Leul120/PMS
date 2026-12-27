@@ -63,13 +63,17 @@ public class DeliveryCompletedListener {
 
             if (!lines.isEmpty() && po.getLines() != null) {
                 for (Map<String, Object> lineEvt : lines) {
+                    Long poLineId = toLong(lineEvt.get("poLineId"));
                     String itemCode = lineEvt.get("itemCode") != null
                         ? lineEvt.get("itemCode").toString().trim() : null;
-                    int qty = toInt(lineEvt.get("quantityDelivered"));
-                    if (itemCode == null || itemCode.isBlank() || qty <= 0) continue;
+                    int qty = toInt(lineEvt.get("quantityAccepted"));
+                    if (qty <= 0) qty = toInt(lineEvt.get("quantityDelivered"));
+                    if (qty <= 0) continue;
                     for (PurchaseOrderLine poLine : po.getLines()) {
-                        if (poLine.getItemCode() != null
-                                && itemCode.equalsIgnoreCase(poLine.getItemCode().trim())) {
+                        boolean isAuthoritativeLine = poLineId != null && poLineId.equals(poLine.getLineId());
+                        boolean isLegacyItemMatch = poLineId == null && itemCode != null && !itemCode.isBlank()
+                            && poLine.getItemCode() != null && itemCode.equalsIgnoreCase(poLine.getItemCode().trim());
+                        if (isAuthoritativeLine || isLegacyItemMatch) {
                             int current = poLine.getReceivedQuantity() != null
                                 ? poLine.getReceivedQuantity() : 0;
                             poLine.setReceivedQuantity(current + qty);

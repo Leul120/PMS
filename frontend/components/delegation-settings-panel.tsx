@@ -140,7 +140,7 @@ export function DelegationSettingsPanel() {
               <SelectValue placeholder="Select role" />
             </SelectTrigger>
             <SelectContent>
-              {(roles.length ? roles : ["MANAGER", "DIRECTOR", "ADMIN"]).map((r) => (
+              {(roles.length ? roles : []).map((r) => (
                 <SelectItem key={r} value={r} className="text-xs">
                   {r}
                 </SelectItem>

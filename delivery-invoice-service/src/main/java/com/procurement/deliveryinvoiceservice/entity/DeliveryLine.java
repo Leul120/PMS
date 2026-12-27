@@ -18,6 +18,9 @@ public class DeliveryLine {
     @Column(nullable = false)
     private Long tenantId;
 
+    /** Authoritative procurement-service line ID. */
+    private Long poLineId;
+
     @ManyToOne
     @JoinColumn(name = "deliveryId")
     private Delivery delivery;
@@ -35,4 +38,17 @@ public class DeliveryLine {
     private String lotNumber;
 
     private Long locationId;
+
+    /** ACCEPTED | ACCEPTED_WITH_ISSUES | REJECTED */
+    private String acceptanceStatus;
+
+    private Integer quantityAccepted;
+
+    private Integer quantityRejected;
+
+    private String rejectionReason;
+
+    private String serialNumbers;
+
+    private java.time.LocalDate expiryDate;
 }

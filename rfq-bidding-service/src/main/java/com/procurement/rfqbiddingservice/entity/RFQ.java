@@ -54,9 +54,16 @@ public class RFQ {
     /** Links back to the approved purchase requisition that initiated this RFQ. */
     private Long requisitionId;
 
-    /** RFQ | RFI | RFP — default RFQ. */
-    @Column(length = 10)
+    /** RFQ | RFI | RFP | AUCTION — default RFQ. */
+    @Column(length = 16)
     private String sourcingType = "RFQ";
+
+    /**
+     * When true on an AUCTION, competing bid amounts stay hidden until the RFQ is
+     * no longer Open (closed / awarded / cancelled) or a subsequent open round sets it false.
+     */
+    @Column(nullable = false)
+    private Boolean sealedBidding = false;
 
     @Version
     private Long version;

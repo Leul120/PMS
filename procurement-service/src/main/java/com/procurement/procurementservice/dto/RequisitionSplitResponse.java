@@ -16,6 +16,7 @@ public class RequisitionSplitResponse {
     private Long requisitionId;
     private String requisitionNumber;
     private Long rfqId;
+    private List<Long> allocationIds;
     private List<SplitLineResult> items;
     private Integer totalQuantityAllocated;
     private BigDecimal estimatedValue;
@@ -25,6 +26,7 @@ public class RequisitionSplitResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class SplitLineResult {
+        private Long allocationId;
         private Long itemId;
         private String itemCode;
         private String itemName;

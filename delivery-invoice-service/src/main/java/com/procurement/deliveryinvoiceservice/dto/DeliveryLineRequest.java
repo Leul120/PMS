@@ -4,6 +4,7 @@ import lombok.Data;
 
 @Data
 public class DeliveryLineRequest {
+    private Long poLineId;
     private String itemCode;
 
     private String itemName;
@@ -17,4 +18,11 @@ public class DeliveryLineRequest {
     private String lotNumber;
 
     private Long locationId;
+
+    private String acceptanceStatus;
+    private Integer quantityAccepted;
+    private Integer quantityRejected;
+    private String rejectionReason;
+    private String serialNumbers;
+    private java.time.LocalDate expiryDate;
 }

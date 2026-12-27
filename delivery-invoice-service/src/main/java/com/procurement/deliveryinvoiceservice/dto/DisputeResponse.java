@@ -25,4 +25,5 @@ public class DisputeResponse {
     private Long resolvedBy;
     private LocalDateTime raisedAt;
     private LocalDateTime resolvedAt;
+    private String evidenceDocumentIds;
 }

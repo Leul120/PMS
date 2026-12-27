@@ -1,5 +1,6 @@
 package com.procurement.procurementservice.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -7,7 +8,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 public class ContractRequest {
@@ -25,7 +26,7 @@ public class ContractRequest {
 
     private LocalDate endDate;
 
-    @NotNull
+    /** Optional when line items are provided (auto-summed). */
     @Positive
     private BigDecimal totalValue;
 
@@ -38,4 +39,7 @@ public class ContractRequest {
     private Long sourceRfqId;
 
     private String notes;
+
+    @Valid
+    private List<ContractLineRequest> lines;
 }

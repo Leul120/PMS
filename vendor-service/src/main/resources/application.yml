@@ -82,3 +82,13 @@ logging:
   level:
     com.procurement: INFO
 
+# AI-Synapse Configuration
+aisynapse:
+  core-url: ${AISYNAPSE_CORE_URL:http://localhost:8081}
+  kafka-bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+  kafka-topic: synapse-events
+  repository-name: ${SYNAPSE_REPOSITORY_NAME:leul/pms}
+  environment: ${SYNAPSE_ENVIRONMENT:development}
+  transport: KAFKA
+  debug: ${SYNAPSE_DEBUG:false}
+

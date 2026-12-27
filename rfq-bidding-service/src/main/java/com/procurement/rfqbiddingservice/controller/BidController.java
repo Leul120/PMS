@@ -57,6 +57,20 @@ public class BidController {
         return ResponseEntity.ok(rfqService.getRankedBids(rfqId));
     }
 
+    @GetMapping("/rfq/{rfqId}/ranked-by-price")
+    public ResponseEntity<List<BidResponse>> getRankedBidsByPrice(@PathVariable Long rfqId) {
+        return ResponseEntity.ok(rfqService.getRankedBidsByPrice(rfqId));
+    }
+
+    @GetMapping("/rfq/{rfqId}/current-round")
+    public ResponseEntity<?> getCurrentRound(@PathVariable Long rfqId) {
+        BidRoundResponse round = rfqService.getCurrentRound(rfqId);
+        if (round == null) {
+            return ResponseEntity.ok(java.util.Map.of("status", "NONE"));
+        }
+        return ResponseEntity.ok(round);
+    }
+
     @PostMapping("/{bidId}/evaluate")
     public ResponseEntity<BidResponse> evaluateBid(@PathVariable Long bidId) {
         return ResponseEntity.ok(rfqService.evaluateBid(bidId));

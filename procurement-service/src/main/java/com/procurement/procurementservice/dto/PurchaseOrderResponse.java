@@ -35,6 +35,7 @@ public class PurchaseOrderResponse {
     private LocalDate approvalDate;
     private Long requisitionId;
     private Long bidId;
+    private String department;
     private String costCenter;
     private String glAccount;
     private String currency;

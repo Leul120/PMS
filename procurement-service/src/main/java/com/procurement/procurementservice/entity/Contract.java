@@ -64,6 +64,14 @@ public class Contract {
     @Column(columnDefinition = "TEXT")
     private String notes;
 
+    /** Business amendment counter (not Hibernate @Version). */
+    @Column(nullable = false)
+    private Integer amendmentVersion = 1;
+
+    /** Cumulative savings realized on release POs. */
+    @Column(nullable = false, precision = 19, scale = 2)
+    private BigDecimal realizedSavings = BigDecimal.ZERO;
+
     private Long createdBy;
 
     private LocalDateTime createdAt = LocalDateTime.now();

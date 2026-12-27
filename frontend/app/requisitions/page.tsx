@@ -14,8 +14,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { requisitionApi } from "@/lib/api";
+import { requisitionApi, punchoutApi } from "@/lib/api";
+import { formatReqRef } from "@/lib/display";
+import { formatMoney } from "@/lib/format";
+import { StatusChip } from "@/components/status-chip";
+import { PAGE_SIZE, SEARCH_DEBOUNCE_MS } from "@/lib/list-constants";
 import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
+import { WorkflowNextStep } from "@/components/workflow-next-step";
 import { useToast } from "@/hooks/use-toast";
 import { RequisitionDialog } from "./requisition-dialog";
 import { ProcurementAttachments } from "@/components/procurement-attachments";
@@ -25,7 +30,7 @@ import { RequireAccess } from "@/components/require-role";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { useAuthStore } from "@/lib/auth-store";
 import {
-  Search, Plus, Loader2, ClipboardList, Clock, CheckCircle2, XCircle, AlertCircle, Gavel, Split,
+  Search, Plus, Loader2, ClipboardList, Clock, CheckCircle2, XCircle, AlertCircle, Gavel, Split, ShoppingCart,
 } from "lucide-react";
 
 interface Requisition {
@@ -81,11 +86,11 @@ export default function RequisitionsPage() {
   const [actionComments, setActionComments] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
   const [detailReq, setDetailReq] = useState<Requisition | null>(null);
+  const [detailAllocations, setDetailAllocations] = useState<any[]>([]);
   const [submitLoading, setSubmitLoading] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [totalElements, setTotalElements] = useState(0);
-  const PAGE_SIZE = 50;
   const { toast } = useToast();
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const hasRole = useAuthStore((state) => state.hasRole);
@@ -124,7 +129,7 @@ export default function RequisitionsPage() {
   }, [debouncedSearch, toast]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
@@ -138,7 +143,18 @@ export default function RequisitionsPage() {
     loadRequisitions(currentPage);
   }, [currentPage, loadRequisitions]);
 
-  useListDeepLink(requisitions, loading, (req) => { openDetail(req); }, { paramNames: ["id"] });
+  useListDeepLink(requisitions, loading, (req) => { openDetail(req); }, {
+    paramNames: ["id"],
+    resolve: async (_param, value) => {
+      const req = await requisitionApi.getById(value).catch(() => null);
+      if (!req) return null;
+      return {
+        ...req,
+        requisitionId: String(req.requisitionId || req.id || value),
+        requisitionNumber: req.requisitionNumber || formatReqRef(req.requisitionId || req.id || value),
+      } as Requisition;
+    },
+  });
 
   function openActionDialog(req: Requisition, type: "APPROVED" | "REJECTED") {
     setActionReq(req);
@@ -176,9 +192,28 @@ export default function RequisitionsPage() {
     try {
       const full = await requisitionApi.getById(req.requisitionId);
       setDetailReq(full);
+      try {
+        const allocs = await requisitionApi.listAllocations(req.requisitionId);
+        setDetailAllocations(Array.isArray(allocs) ? allocs : []);
+      } catch {
+        setDetailAllocations([]);
+      }
     } catch {
       setDetailReq(req);
+      setDetailAllocations([]);
     }
+  }
+
+  function hasOpenQuantity(req: any) {
+    const items = req?.items ?? [];
+    if (items.length === 0) return false;
+    return items.some((item: any) => {
+      const qty = Number(item.quantity) || 0;
+      const alloc = Number(item.allocatedQuantity) || 0;
+      const remaining =
+        item.remainingQuantity != null ? Number(item.remainingQuantity) : Math.max(0, qty - alloc);
+      return remaining > 0;
+    });
   }
 
   async function handleSubmitDraft(req: Requisition) {
@@ -208,7 +243,7 @@ export default function RequisitionsPage() {
     {
       label: "Total Requisitions",
       value: requisitions.length,
-      sub: `$${totalBudget.toLocaleString()} approved`,
+      sub: `${formatMoney(totalBudget)} approved`,
       icon: ClipboardList,
     },
     {
@@ -220,7 +255,7 @@ export default function RequisitionsPage() {
     {
       label: "Approved",
       value: approvedReqs.length,
-      sub: approvedReqs.length > 0 ? `$${totalBudget.toLocaleString()} total` : undefined,
+      sub: approvedReqs.length > 0 ? `${formatMoney(totalBudget)} total` : undefined,
       icon: CheckCircle2,
     },
     {
@@ -245,9 +280,69 @@ export default function RequisitionsPage() {
               </p>
             </div>
             {canCreate && (
-              <Button size="sm" className="text-xs h-8 gap-1.5" onClick={() => setDialogOpen(true)}>
-                <Plus className="h-3.5 w-3.5" /> New Requisition
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-8 gap-1.5"
+                  onClick={async () => {
+                    try {
+                      const setup = await punchoutApi.setup({
+                        department: "Punchout",
+                        returnUrl: "/requisitions",
+                        mode: "HOSTED",
+                      });
+                      window.open(setup.punchoutUrl, "_blank", "noopener,noreferrer");
+                      toast({
+                        title: "Punchout opened",
+                        description: "Complete shopping in the new tab — a draft PR will be created on return.",
+                      });
+                    } catch (err) {
+                      toast({
+                        title: "Could not start punchout",
+                        description: err instanceof Error ? err.message : "Failed",
+                        variant: "destructive",
+                      });
+                    }
+                  }}
+                >
+                  <ShoppingCart className="h-3.5 w-3.5" /> Shop catalog
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-8 gap-1.5"
+                  onClick={async () => {
+                    try {
+                      const setup = await punchoutApi.setup({
+                        department: "Punchout",
+                        returnUrl: "/requisitions",
+                        mode: "EXTERNAL",
+                      });
+                      window.open(setup.punchoutUrl, "_blank", "noopener,noreferrer");
+                      toast({
+                        title: setup.stub ? "Stub supplier opened" : "Supplier punchout launched",
+                        description: setup.stub
+                          ? "Simulate a supplier return to create a draft PR."
+                          : "Complete shopping at the supplier site — cart returns as cXML.",
+                      });
+                    } catch (err) {
+                      toast({
+                        title: "Could not start supplier punchout",
+                        description: err instanceof Error
+                          ? err.message
+                          : "Enable a punchout connection in Settings → Integrations",
+                        variant: "destructive",
+                      });
+                    }
+                  }}
+                >
+                  <ShoppingCart className="h-3.5 w-3.5" /> Shop at supplier
+                </Button>
+                <Button size="sm" className="text-xs h-8 gap-1.5" onClick={() => setDialogOpen(true)}>
+                  <Plus className="h-3.5 w-3.5" /> New Requisition
+                </Button>
+              </div>
             )}
           </div>
 
@@ -278,7 +373,7 @@ export default function RequisitionsPage() {
                 return (
                   <p className="text-xs text-amber-800">
                     <span className="font-semibold">{actionable.length} requisition{actionable.length > 1 ? "s" : ""}</span> waiting for your approval — totalling{" "}
-                    <span className="font-semibold">${actionable.reduce((s, r) => s + (r.estimatedBudget || 0), 0).toLocaleString()}</span>.
+                    <span className="font-semibold">{formatMoney(actionable.reduce((s, r) => s + (r.estimatedBudget || 0), 0))}</span>.
                   </p>
                 );
               })()}
@@ -355,17 +450,10 @@ export default function RequisitionsPage() {
                           </span>
                         </TableCell>
                         <TableCell className="text-xs font-semibold text-gray-900">
-                          ${req.estimatedBudget?.toLocaleString() || "0"}
+                          {formatMoney(req.estimatedBudget)}
                         </TableCell>
                         <TableCell>
-                          {(() => {
-                            const cls = req.status === "APPROVED" ? "bg-emerald-100 text-emerald-700"
-                              : req.status === "PENDING_APPROVAL" ? "bg-amber-100 text-amber-700"
-                              : req.status === "DRAFT" ? "bg-blue-100 text-blue-700"
-                              : req.status === "REJECTED" ? "bg-red-100 text-red-700"
-                              : "bg-gray-100 text-gray-600";
-                            return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>{formatStatus(req.status)}</span>;
-                          })()}
+                          <StatusChip status={req.status} label={formatStatus(req.status)} />
                         </TableCell>
                         <TableCell className="text-xs text-gray-500">
                           <span title={new Date(req.createdAt).toLocaleString()}>{daysAgo(req.createdAt)}</span>
@@ -404,7 +492,7 @@ export default function RequisitionsPage() {
                               </Button>
                             ) : req.status === "APPROVED" && (canCreateRfq || canSplit) ? (
                               <div className="flex items-center justify-end gap-1">
-                                {canSplit && (req.items?.length ?? 0) > 0 && (
+                                {canSplit && hasOpenQuantity(req) && (
                                   <Button
                                     size="sm"
                                     variant="outline"
@@ -467,12 +555,9 @@ export default function RequisitionsPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div><p className="text-gray-500">Department</p><p className="font-medium mt-0.5">{detailReq.department || "—"}</p></div>
                   <div><p className="text-gray-500">Status</p>
-                    {(() => {
-                      const cls = detailReq.status === "APPROVED" ? "bg-emerald-100 text-emerald-700" : detailReq.status === "PENDING_APPROVAL" ? "bg-amber-100 text-amber-700" : detailReq.status === "REJECTED" ? "bg-red-100 text-red-700" : "bg-gray-100 text-gray-600";
-                      return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium mt-0.5 ${cls}`}>{formatStatus(detailReq.status)}</span>;
-                    })()}
+                    <StatusChip status={detailReq.status} className="mt-0.5" label={formatStatus(detailReq.status)} />
                   </div>
-                  <div><p className="text-gray-500">Estimated Budget</p><p className="font-semibold text-base mt-0.5">${detailReq.estimatedBudget?.toLocaleString()}</p></div>
+                  <div><p className="text-gray-500">Estimated Budget</p><p className="font-semibold text-base mt-0.5">{formatMoney(detailReq.estimatedBudget)}</p></div>
                   <div><p className="text-gray-500">Submitted</p><p className="font-medium mt-0.5">{daysAgo(detailReq.createdAt)}</p></div>
                   <div><p className="text-gray-500">Date</p><p className="font-medium mt-0.5">{new Date(detailReq.createdAt).toLocaleDateString()}</p></div>
                   <div><p className="text-gray-500">Approval Level</p><p className="font-medium mt-0.5">{detailReq.currentApprovalLevel}</p></div>
@@ -495,7 +580,24 @@ export default function RequisitionsPage() {
                               </span>
                             )}
                           </span>
-                          <span className="font-medium">${((item.estimatedUnitPrice || 0) * (item.quantity || 0)).toLocaleString()}</span>
+                          <span className="font-medium">{formatMoney((item.estimatedUnitPrice || 0) * (item.quantity || 0))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {detailAllocations.length > 0 && (
+                  <div>
+                    <p className="text-gray-500 mb-1">Sourcing splits</p>
+                    <div className="border rounded divide-y">
+                      {detailAllocations.map((a: any) => (
+                        <div key={a.allocationId} className="px-2 py-1.5 flex justify-between gap-2 text-[11px]">
+                          <span>
+                            {a.itemName || a.itemCode || `Item ${a.requisitionItemId}`} × {a.quantityAllocated}
+                          </span>
+                          <span className="text-gray-500">
+                            {a.rfqId ? `RFQ #${a.rfqId}` : "Awaiting RFQ link"}
+                          </span>
                         </div>
                       ))}
                     </div>
@@ -506,10 +608,17 @@ export default function RequisitionsPage() {
                   entityId={detailReq.requisitionId}
                   canUpload={canCreate}
                 />
+                {detailReq.status === "APPROVED" && canCreateRfq && (
+                  <WorkflowNextStep
+                    message="Approved — issue an RFQ to source vendors."
+                    href={`/rfq?requisitionId=${detailReq.requisitionId}`}
+                    linkLabel="Create RFQ"
+                  />
+                )}
               </div>
             )}
             <DialogFooter className="gap-2 sm:gap-0">
-              {detailReq?.status === "APPROVED" && canSplit && (detailReq.items?.length ?? 0) > 0 && (
+              {detailReq?.status === "APPROVED" && canSplit && hasOpenQuantity(detailReq) && (
                 <Button size="sm" variant="outline" className="text-xs" onClick={() => {
                   setSplitReq(detailReq);
                   setDetailReq(null);
@@ -524,7 +633,7 @@ export default function RequisitionsPage() {
                   </Link>
                 </Button>
               )}
-              <Button variant="outline" size="sm" onClick={() => setDetailReq(null)}>Close</Button>
+              <Button variant="outline" size="sm" onClick={() => { setDetailReq(null); setDetailAllocations([]); }}>Close</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -538,7 +647,7 @@ export default function RequisitionsPage() {
               </DialogTitle>
               <DialogDescription className="text-xs">
                 {actionType === "APPROVED"
-                  ? `You are approving ${actionReq?.requisitionNumber} for $${actionReq?.estimatedBudget?.toLocaleString()}. Procurement can then issue an RFQ and award a vendor.`
+                  ? `You are approving ${actionReq?.requisitionNumber} for ${formatMoney(actionReq?.estimatedBudget)}. Procurement can then issue an RFQ and award a vendor.`
                   : `You are rejecting ${actionReq?.requisitionNumber}. The requester will be notified.`}
               </DialogDescription>
             </DialogHeader>
@@ -552,7 +661,7 @@ export default function RequisitionsPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-500">Budget requested</span>
-                  <span className="font-semibold">${actionReq.estimatedBudget?.toLocaleString()}</span>
+                  <span className="font-semibold">{formatMoney(actionReq.estimatedBudget)}</span>
                 </div>
                 {actionReq.justification && (
                   <div className="pt-1 border-t border-gray-200">
@@ -609,6 +718,8 @@ export default function RequisitionsPage() {
                 requisitionId: req.requisitionId,
                 estimatedValue: split.estimatedValue,
                 totalQuantityAllocated: split.totalQuantityAllocated,
+                allocationIds: split.allocationIds
+                  ?? (split.items ?? []).map((i: any) => i.allocationId).filter(Boolean),
                 items: split.items,
                 title: `${req.requisitionNumber} — split sourcing`,
                 description: req.justification || "",

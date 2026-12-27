@@ -1,5 +1,7 @@
 package com.procurement.procurementservice.controller;
 
+import com.procurement.procurementservice.dto.ContractAmendRequest;
+import com.procurement.procurementservice.dto.ContractAmendmentResponse;
 import com.procurement.procurementservice.dto.ContractRequest;
 import com.procurement.procurementservice.dto.ContractResponse;
 import com.procurement.procurementservice.service.ContractService;
@@ -29,6 +31,11 @@ public class ContractController {
         return ResponseEntity.ok(contractService.get(id));
     }
 
+    @GetMapping("/{id}/amendments")
+    public ResponseEntity<List<ContractAmendmentResponse>> listAmendments(@PathVariable Long id) {
+        return ResponseEntity.ok(contractService.listAmendments(id));
+    }
+
     @PostMapping
     public ResponseEntity<ContractResponse> create(@Valid @RequestBody ContractRequest request) {
         return ResponseEntity.ok(contractService.create(request, currentUserId()));
@@ -39,6 +46,13 @@ public class ContractController {
             @PathVariable Long id,
             @Valid @RequestBody ContractRequest request) {
         return ResponseEntity.ok(contractService.update(id, request));
+    }
+
+    @PostMapping("/{id}/amend")
+    public ResponseEntity<ContractResponse> amend(
+            @PathVariable Long id,
+            @Valid @RequestBody ContractAmendRequest request) {
+        return ResponseEntity.ok(contractService.amend(id, request, currentUserId()));
     }
 
     @PostMapping("/{id}/activate")

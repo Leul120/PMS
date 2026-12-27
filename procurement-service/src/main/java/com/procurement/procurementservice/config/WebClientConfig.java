@@ -38,6 +38,19 @@ public class WebClientConfig {
                 .build();
     }
 
+    @Bean
+    public WebClient inventoryWebClient(WebClient.Builder builder) {
+        String url = serviceProperties.getInventory() != null
+            && serviceProperties.getInventory().getUrl() != null
+            ? serviceProperties.getInventory().getUrl()
+            : "http://localhost:8088";
+        return builder
+                .baseUrl(url)
+                .clientConnector(new ReactorClientHttpConnector(
+                        createHttpClient("inventory-service")))
+                .build();
+    }
+
     private HttpClient createHttpClient(String serviceName) {
         return HttpClient.create()
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5000)

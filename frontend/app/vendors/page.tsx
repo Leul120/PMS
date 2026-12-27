@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { vendorApi, scoringApi, poApi, getCategoryNameMap, authApi } from "@/lib/api";
+import { StatusChip } from "@/components/status-chip";
 import type { PagedResponse } from "@/lib/api";
 import { VendorDocumentDialog } from "./vendor-document-dialog";
 import { useToast } from "@/hooks/use-toast";
@@ -466,10 +467,10 @@ export default function VendorsPage() {
                         </TableCell>
                         <TableCell className="py-2.5 text-xs text-gray-600">{vendor.category || "Uncategorized"}</TableCell>
                         <TableCell className="py-2.5">
-                          <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${vendor.status === "ACTIVE" ? "bg-emerald-100 text-emerald-700" : vendor.status === "INACTIVE" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>{vendor.status}</span>
+                          <StatusChip status={vendor.status} />
                         </TableCell>
                         <TableCell className="py-2.5">
-                          <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${vendor.verified ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{vendor.verified ? "Verified" : "Pending"}</span>
+                          <StatusChip status={vendor.verified ? "VERIFIED" : "PENDING"} />
                         </TableCell>
                         <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                           <DropdownMenu>
@@ -576,10 +577,10 @@ export default function VendorsPage() {
                 <div><p className="text-gray-500">Phone</p><p className="font-medium mt-0.5">{detailVendor.phone || "—"}</p></div>
                 <div><p className="text-gray-500">Category</p><p className="font-medium mt-0.5">{detailVendor.category || "Uncategorized"}</p></div>
                 <div><p className="text-gray-500">Status</p>
-                  <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium mt-0.5 ${detailVendor.status === "ACTIVE" ? "bg-emerald-100 text-emerald-700" : detailVendor.status === "INACTIVE" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>{detailVendor.status}</span>
+                  <StatusChip status={detailVendor.status} className="mt-0.5" />
                 </div>
                 <div><p className="text-gray-500">Verification</p>
-                  <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium mt-0.5 ${detailVendor.verified ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{detailVendor.verified ? "Verified" : "Pending"}</span>
+                  <StatusChip status={detailVendor.verified ? "VERIFIED" : "PENDING"} className="mt-0.5" />
                 </div>
                 {detailVendor.rating !== undefined && (
                   <div><p className="text-gray-500">Rating</p><p className="font-medium mt-0.5">{detailVendor.rating?.toFixed(1)} / 5.0</p></div>

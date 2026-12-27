@@ -68,6 +68,8 @@ public class PurchaseOrder {
 
     private Long createdBy;
 
+    private String department;
+
     private String costCenter;
 
     private String glAccount;

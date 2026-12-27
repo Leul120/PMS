@@ -7,8 +7,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { RequireAccess } from "@/components/require-role";
 import { rfqApi, vendorApi, poApi, requisitionApi, getVendorNameMap } from "@/lib/api";
-import { displayVendorName } from "@/lib/display";
-import { useAuthStore } from "@/lib/auth-store";
+import { displayVendorName, formatPoRef, formatReqRef } from "@/lib/display";
+import { formatMoney, formatCompactMoney } from "@/lib/format";
+import { StatusChip } from "@/components/status-chip";
+import { useAuthStore, formatRoleLabel } from "@/lib/auth-store";
 import { useToast } from "@/hooks/use-toast";
 import Link from "next/link";
 import {
@@ -52,6 +54,7 @@ export default function ManagerDashboardPage() {
   const { toast } = useToast();
   const hasRole = useAuthStore((state) => state.hasRole);
   const hasPermission = useAuthStore((state) => state.hasPermission);
+  const user = useAuthStore((state) => state.user);
 
   async function loadData() {
     if (!hasPermission("po:approve") && !hasPermission("analytics:read")) return;
@@ -83,7 +86,7 @@ export default function ManagerDashboardPage() {
       setPendingPOs(
         pending.slice(0, 10).map((po: any) => ({
           id: String(po.id || po.poId),
-          poNumber: po.poNumber || `PO-${String(po.poId || po.id).padStart(6, "0")}`,
+          poNumber: formatPoRef(po.poId || po.id, po.poNumber),
           vendorName: displayVendorName(po.vendorId, { name: po.vendorName, map: vendorMap, empty: "N/A" }),
           totalAmount: Number(po.totalAmount) || 0,
           status: po.status,
@@ -96,7 +99,7 @@ export default function ManagerDashboardPage() {
       setPendingReqs(
         pendingReqList.slice(0, 10).map((r: any) => ({
           id: String(r.requisitionId || r.id),
-          requisitionNumber: r.requisitionNumber || `REQ-${String(r.requisitionId || r.id).padStart(6, "0")}`,
+          requisitionNumber: formatReqRef(r.requisitionId || r.id, r.requisitionNumber),
           department: r.department || "—",
           estimatedBudget: Number(r.estimatedBudget) || 0,
           justification: r.justification || "",
@@ -163,7 +166,9 @@ export default function ManagerDashboardPage() {
       setActionLoading(`req-${req.id}`);
       await requisitionApi.approve(req.id, {
         decision: type,
-        comments: reqComments || (type === "APPROVED" ? "Approved by Manager" : "Rejected by Manager"),
+        comments: reqComments || (type === "APPROVED"
+          ? `Approved by ${formatRoleLabel(user?.role || user?.roleName)}`
+          : `Rejected by ${formatRoleLabel(user?.role || user?.roleName)}`),
       });
       toast({
         title: type === "APPROVED" ? "Requisition Approved" : "Requisition Rejected",
@@ -186,22 +191,20 @@ export default function ManagerDashboardPage() {
     {
       label: "Pending Orders",
       value: stats.pendingPOs,
-      sub: stats.pendingPOs > 0 ? `$${pendingBudget.toLocaleString()} value` : "All caught up",
+      sub: stats.pendingPOs > 0 ? `${formatMoney(pendingBudget)} value` : "All caught up",
       icon: Clock,
-      href: "/procurement",
+      href: "/orders?tab=approve",
     },
     {
       label: "Pending Requisitions",
       value: stats.pendingReqs,
-      sub: stats.pendingReqs > 0 ? `$${pendingReqBudget.toLocaleString()} requested` : "All caught up",
+      sub: stats.pendingReqs > 0 ? `${formatMoney(pendingReqBudget)} requested` : "All caught up",
       icon: ClipboardList,
       href: "/requisitions",
     },
     {
       label: "Total Spend",
-      value: stats.totalSpend >= 1_000_000
-        ? `$${(stats.totalSpend / 1_000_000).toFixed(1)}M`
-        : `$${(stats.totalSpend / 1000).toFixed(0)}K`,
+      value: formatCompactMoney(stats.totalSpend),
       sub: "Approved orders",
       icon: DollarSign,
       href: "/analytics",
@@ -225,7 +228,7 @@ export default function ManagerDashboardPage() {
               <p className="text-xs text-gray-500 mt-0.5">Approve purchase orders and requisitions</p>
             </div>
             <Button size="sm" className="text-xs h-8 gap-1.5" asChild>
-              <Link href="/procurement"><CheckCircle2 className="h-3.5 w-3.5" />Review Orders</Link>
+              <Link href="/orders?tab=approve"><CheckCircle2 className="h-3.5 w-3.5" />Review Orders</Link>
             </Button>
           </div>
 
@@ -279,7 +282,7 @@ export default function ManagerDashboardPage() {
                 <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
                   <p className="text-sm font-medium text-gray-700">Orders Awaiting Approval</p>
                   <Button variant="ghost" size="sm" className="text-xs h-7 gap-1 text-gray-500" asChild>
-                    <Link href="/procurement">View all <ArrowRight className="h-3 w-3" /></Link>
+                    <Link href="/orders?tab=approve">View all <ArrowRight className="h-3 w-3" /></Link>
                   </Button>
                 </div>
                 <Table>
@@ -311,7 +314,7 @@ export default function ManagerDashboardPage() {
                           </span>
                         </TableCell>
                         <TableCell className="text-xs py-2.5 text-gray-700">{po.vendorName}</TableCell>
-                        <TableCell className="text-xs font-semibold py-2.5 text-gray-900">${po.totalAmount.toLocaleString()}</TableCell>
+                        <TableCell className="text-xs font-semibold py-2.5 text-gray-900">{formatMoney(po.totalAmount)}</TableCell>
                         <TableCell className="text-[10px] text-gray-500 py-2.5">{po.createdAt ? daysAgo(po.createdAt) : "—"}</TableCell>
                         <TableCell className="py-2.5">
                           <div className="flex gap-1.5">
@@ -384,7 +387,7 @@ export default function ManagerDashboardPage() {
                           )}
                         </TableCell>
                         <TableCell className="text-xs py-2.5 text-gray-700">{req.department}</TableCell>
-                        <TableCell className="text-xs font-semibold py-2.5 text-gray-900">${req.estimatedBudget.toLocaleString()}</TableCell>
+                        <TableCell className="text-xs font-semibold py-2.5 text-gray-900">{formatMoney(req.estimatedBudget)}</TableCell>
                         <TableCell className="text-[10px] text-gray-500 py-2.5">{req.createdAt ? daysAgo(req.createdAt) : "—"}</TableCell>
                         <TableCell className="py-2.5">
                           <div className="flex gap-1.5">
@@ -422,7 +425,7 @@ export default function ManagerDashboardPage() {
             </div>
             <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-2">
               {[
-                { label: "Approve Orders", href: "/procurement", icon: CheckCircle2 },
+                { label: "Approve Orders", href: "/orders?tab=approve", icon: CheckCircle2 },
                 { label: "View Reports", href: "/analytics", icon: TrendingUp },
                 { label: "Review RFQs", href: "/rfq", icon: BarChart3 },
                 { label: "Vendor List", href: "/vendors", icon: ShoppingCart },
@@ -444,7 +447,7 @@ export default function ManagerDashboardPage() {
               </DialogTitle>
               <DialogDescription className="text-xs">
                 {reqAction?.type === "APPROVED"
-                  ? `Approving ${reqAction?.req.requisitionNumber} for $${reqAction?.req.estimatedBudget?.toLocaleString()}.`
+                  ? `Approving ${reqAction?.req.requisitionNumber} for ${formatMoney(reqAction?.req.estimatedBudget)}.`
                   : `Rejecting ${reqAction?.req.requisitionNumber}. The requester will be notified.`}
               </DialogDescription>
             </DialogHeader>
@@ -456,7 +459,7 @@ export default function ManagerDashboardPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-gray-500">Budget requested</span>
-                  <span className="font-semibold">${reqAction.req.estimatedBudget?.toLocaleString()}</span>
+                  <span className="font-semibold">{formatMoney(reqAction.req.estimatedBudget)}</span>
                 </div>
                 {reqAction.req.justification && (
                   <div className="pt-1 border-t border-gray-200">

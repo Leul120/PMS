@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { Loader2, AlertCircle, Trophy } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { formatMoney } from "@/lib/format";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter,
   DialogHeader, DialogTitle,
@@ -340,7 +341,7 @@ export function PODialog({ open, onOpenChange, onSuccess, initialRfqId, initialD
                                 <span className="text-muted-foreground">
                                   Deadline: {formatDate(rfq.deadline)}
                                   {rfq.estimatedValue
-                                    ? ` · Est. $${Number(rfq.estimatedValue).toLocaleString()}`
+                                    ? ` · Est. ${formatMoney(Number(rfq.estimatedValue))}`
                                     : ""}
                                 </span>
                               </div>
@@ -384,7 +385,7 @@ export function PODialog({ open, onOpenChange, onSuccess, initialRfqId, initialD
                   </div>
                   <div className="flex justify-between text-emerald-800/80">
                     <span>Contract amount</span>
-                    <span className="font-semibold">${winningBid.bidAmount.toLocaleString()}</span>
+                    <span className="font-semibold">{formatMoney(winningBid.bidAmount)}</span>
                   </div>
                   {winningBid.deliveryDays ? (
                     <div className="flex justify-between text-emerald-800/80">

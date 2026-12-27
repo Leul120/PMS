@@ -71,7 +71,7 @@ spring:
         - id: delivery-invoice-service-extra
           uri: http://delivery-invoice-service:8085
           predicates:
-            - Path=/api/threewaymatch/**,/api/disputes/**
+            - Path=/api/threewaymatch/**,/api/disputes/**,/api/settings/match-tolerance/**
           filters:
             - StripPrefix=0
         - id: auth-admin-service

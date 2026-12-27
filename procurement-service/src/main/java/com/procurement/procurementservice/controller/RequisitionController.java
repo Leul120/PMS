@@ -98,6 +98,20 @@ public class RequisitionController {
             requisitionId, request, currentUserId()));
     }
 
+    @PostMapping("/{requisitionId}/allocations/link-rfq")
+    public ResponseEntity<List<RequisitionAllocationResponse>> linkAllocationsToRfq(
+            @PathVariable Long requisitionId,
+            @Valid @RequestBody LinkRfqAllocationsRequest request) {
+        return ResponseEntity.ok(requisitionService.linkAllocationsToRfq(
+            requisitionId, request, currentUserId()));
+    }
+
+    @GetMapping("/{requisitionId}/allocations")
+    public ResponseEntity<List<RequisitionAllocationResponse>> listAllocations(
+            @PathVariable Long requisitionId) {
+        return ResponseEntity.ok(requisitionService.listAllocations(requisitionId));
+    }
+
     private Long currentUserId() {
         return (Long) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
     }

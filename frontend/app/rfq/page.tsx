@@ -25,10 +25,11 @@ import {
 } from "@/components/ui/select";
 import { rfqApi, bidApi, poApi, vendorApi, getVendorNameMap, getCategoryNameMap } from "@/lib/api";
 import type { PagedResponse } from "@/lib/api";
-import { displayCategoryName, displayVendorName, formatRfqRef } from "@/lib/display";
+import { displayCategoryName, displayVendorName, formatRfqRef, formatBidRef } from "@/lib/display";
 import { cn } from "@/lib/utils";
 import { BidComparisonPanel } from "@/components/bid-comparison-panel";
 import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
+import { WorkflowNextStep } from "@/components/workflow-next-step";
 import {
   loadVendorKpis,
   normaliseBid,
@@ -40,9 +41,13 @@ import {
   type VendorKpi,
   type RfqPoLink,
 } from "@/lib/bid-scoring";
+import { StatusChip } from "@/components/status-chip";
+import { formatMoney } from "@/lib/format";
+import { PAGE_SIZE, SEARCH_DEBOUNCE_MS } from "@/lib/list-constants";
 import { useToast } from "@/hooks/use-toast";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { RFQDialog } from "./rfq-dialog";
+import { SubmitBidDialog } from "./submit-bid-dialog";
 import { PaginationControls } from "@/components/ui/pagination-controls";
 import { RequireAccess } from "@/components/require-role";
 import { useAuthStore, isVendorRole } from "@/lib/auth-store";
@@ -73,25 +78,8 @@ function exportRFQsToCSV(rfqs: any[]) {
   URL.revokeObjectURL(url);
 }
 
-// ── Status chip ──────────────────────────────────────────────────────────────
-const STATUS: Record<string, { dot: string; pill: string }> = {
-  OPEN:       { dot: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700" },
-  CLOSED:     { dot: "bg-gray-400",    pill: "bg-gray-100 text-gray-600"      },
-  AWARDED:    { dot: "bg-blue-500",    pill: "bg-blue-50 text-blue-700"       },
-  EVALUATING: { dot: "bg-amber-400",   pill: "bg-amber-50 text-amber-700"     },
-  SUBMITTED:  { dot: "bg-violet-500",  pill: "bg-violet-50 text-violet-700"   },
-  REJECTED:   { dot: "bg-red-500",     pill: "bg-red-50 text-red-700"         },
-  PENDING:    { dot: "bg-gray-400",    pill: "bg-gray-50 text-gray-500"       },
-};
-
 function Chip({ status }: { status: string }) {
-  const c = STATUS[status?.toUpperCase()] ?? STATUS.PENDING;
-  return (
-    <span className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded ${c.pill}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${c.dot} shrink-0`} />
-      {status}
-    </span>
-  );
+  return <StatusChip status={status} />;
 }
 
 function daysRemaining(dateStr: string) {
@@ -114,16 +102,26 @@ interface RFQ {
   categoryId?: string | number;
   status: string;
   sourcingType?: string;
+  sealedBidding?: boolean;
   bidCount: number;
   maxBudget: number;
   deadline: string;
   createdAt: string;
+  currentRound?: {
+    roundId?: number;
+    roundNumber?: number;
+    opensAt?: string;
+    closesAt?: string;
+    status?: string;
+  };
 }
 
 interface Bid {
   id: string;
   vendorName: string;
   bidAmount: number;
+  amountSealed?: boolean;
+  priceRank?: number;
   deliveryTime: string;
   validityDays: number;
   status: string;
@@ -163,7 +161,6 @@ export default function RFQPage() {
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [totalElements, setTotalElements] = useState(0);
-  const PAGE_SIZE = 50;
 
   // Vendor-specific state
   const [vendorProfile, setVendorProfile] = useState<any>(null);
@@ -175,7 +172,6 @@ export default function RFQPage() {
   const searchParams = useSearchParams();
   const [prefillRequisitionId, setPrefillRequisitionId] = useState<string | undefined>();
   const hasPermission = useAuthStore((state) => state.hasPermission);
-  const hasRole = useAuthStore((state) => state.hasRole);
   const user = useAuthStore((state) => state.user);
   const roleFamily = useAuthStore((state) => state.roleFamily);
   const isVendor = isVendorRole(user?.role || user?.roleName, roleFamily);
@@ -243,12 +239,51 @@ export default function RFQPage() {
     setMyBids((prev) =>
       prev.map((b) => ({
         ...b,
-        rfqTitle: rfqTitleMap.get(b.rfqId || "") || b.rfqTitle || (b.rfqId ? `RFQ-${String(b.rfqId).padStart(6, "0")}` : "--"),
+        rfqTitle: rfqTitleMap.get(b.rfqId || "") || b.rfqTitle || (b.rfqId ? formatRfqRef(b.rfqId) : "--"),
       }))
     );
   }, [rfqs, isVendor]);
 
   // ── Handlers ───────────────────────────────────────────────────────────────
+  function isAuction(rfq?: { sourcingType?: string } | null) {
+    return (rfq?.sourcingType || "").toUpperCase() === "AUCTION";
+  }
+
+  function isSealedOpen(rfq?: { sourcingType?: string; sealedBidding?: boolean; status?: string } | null) {
+    return isAuction(rfq) && !!rfq?.sealedBidding && (rfq?.status || "").toUpperCase() === "OPEN";
+  }
+
+  async function handleOpenNextRound(rfq: RFQ, sealed?: boolean) {
+    try {
+      const closes = new Date(Date.now() + 7 * 86_400_000).toISOString();
+      await rfqApi.openNextRound(rfq.id, {
+        closesAt: closes,
+        sealedBidding: sealed,
+      });
+      toast({
+        title: "Next round opened",
+        description: sealed
+          ? "Vendors can bid again — prices stay sealed."
+          : "Vendors can bid again — live price leaderboard is visible.",
+      });
+      loadRFQs();
+      setDetailRfq(null);
+    } catch (err) {
+      toast({
+        title: "Could not open round",
+        description: err instanceof Error ? err.message : "Failed to open next auction round",
+        variant: "destructive",
+      });
+    }
+  }
+
+  async function fetchRankedBids(rfqId: string, sourcingType?: string) {
+    if ((sourcingType || "").toUpperCase() === "AUCTION") {
+      return bidApi.getRankedByPrice(rfqId).catch(() => bidApi.getByRfq(rfqId));
+    }
+    return bidApi.getRanked(rfqId).catch(() => bidApi.getByRfq(rfqId));
+  }
+
   function openSubmitBid(rfq: RFQ, e?: React.MouseEvent) {
     e?.stopPropagation();
     setSubmitBidRfq(rfq);
@@ -300,7 +335,7 @@ export default function RFQPage() {
         proposalText: bidProposal || undefined,
         deliveryDays: bidDeliveryDays ? parseInt(bidDeliveryDays) : undefined,
       });
-      toast({ title: "Bid Submitted!", description: `Your bid of $${parseFloat(bidAmount).toLocaleString()} has been submitted.` });
+      toast({ title: "Bid Submitted!", description: `Your bid of ${formatMoney(parseFloat(bidAmount))} has been submitted.` });
 
       // Update local state so the row badge shows immediately
       setMyBidRfqIds((prev) => new Set(Array.from(prev).concat(submitBidRfq.id)));
@@ -320,6 +355,16 @@ export default function RFQPage() {
 
       setSubmitBidOpen(false);
       setSubmitBidRfq(null);
+      toast({
+        title: isAuction(submitBidRfq) && myBidRfqIds.has(submitBidRfq.id)
+          ? "Bid revised"
+          : "Bid submitted",
+        description: isAuction(submitBidRfq)
+          ? (isSealedOpen(submitBidRfq)
+            ? "Your sealed bid is recorded — competing prices stay hidden until close."
+            : "Your price is live on the reverse auction leaderboard.")
+          : "Your bid has been recorded.",
+      });
       loadRFQs(currentPage);
     } catch (err) {
       toast({ title: "Error", description: err instanceof Error ? err.message : "Failed to submit bid", variant: "destructive" });
@@ -331,7 +376,7 @@ export default function RFQPage() {
   async function openAwardDialog(rfq: RFQ) {
     try {
       const [rankedData, vendorMap] = await Promise.all([
-        bidApi.getRanked(rfq.id).catch(() => bidApi.getByRfq(rfq.id)),
+        fetchRankedBids(rfq.id, rfq.sourcingType),
         getVendorNameMap(),
       ]);
       const normalised = (rankedData as any[])
@@ -344,12 +389,15 @@ export default function RFQPage() {
             displayVendorName(b.vendorId, { name: b.vendorName, map: vendorMap }),
           ),
         )
-        .filter((b) => !["REJECTED", "AWARDED"].includes(b.status?.toUpperCase() ?? ""));
+        .filter((b) => !["REJECTED", "AWARDED", "WITHDRAWN"].includes(b.status?.toUpperCase() ?? ""));
       const kpis = await loadVendorKpis(normalised.map((b) => b.vendorId));
       setAwardVendorKpis(kpis);
       setBidsToAward(normalised);
       setRfqToAward(rfq);
-      const topBid = normalised.find((b) => b.score > 0) ?? normalised[0];
+      const sealed = normalised.some((b) => b.amountSealed);
+      const topBid = isAuction(rfq) && !sealed
+        ? normalised[0]
+        : (normalised.find((b) => b.score > 0) ?? normalised[0]);
       setSelectedBidId(topBid?.id ?? "");
       setAwardDialogOpen(true);
     } catch (err) {
@@ -371,14 +419,14 @@ export default function RFQPage() {
       await bidApi.award(selectedBidId);
       toast({
         title: "Contract Awarded",
-        description: "Opening PO Approval to create the purchase order.",
+        description: "Opening Orders to create the purchase order.",
       });
       setAwardDialogOpen(false);
       const rfqId = rfqToAward?.id;
       setRfqToAward(null);
       setSelectedBidId("");
       loadRFQs(currentPage);
-      if (rfqId) router.push(`/procurement?rfqId=${rfqId}`);
+      if (rfqId) router.push(`/orders?rfqId=${rfqId}`);
     } catch (err) {
       toast({ title: "Error", description: err instanceof Error ? err.message : "Failed to award contract", variant: "destructive" });
     }
@@ -413,12 +461,14 @@ export default function RFQPage() {
         return {
           ...r,
           id: String(r.id || r.rfqId),
-          rfqNumber: r.rfqNumber || `RFQ-${String(r.rfqId || r.id).padStart(6, "0")}`,
+          rfqNumber: formatRfqRef(r.rfqId || r.id, r.rfqNumber),
           category,
           categoryId: r.categoryId != null ? String(r.categoryId) : undefined,
           sourcingType: r.sourcingType || "RFQ",
+          sealedBidding: !!r.sealedBidding,
           maxBudget: r.maxBudget ?? r.estimatedValue ?? 0,
           bidCount: r.bidCount ?? 0,
+          currentRound: r.currentRound || undefined,
           deadline: r.deadline,
           createdAt: r.createdAt,
         };
@@ -437,7 +487,7 @@ export default function RFQPage() {
   }, [debouncedSearch, statusFilter, sourcingTypeFilter, categoryMatchOnly, vendorCategoryId]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
@@ -450,7 +500,30 @@ export default function RFQPage() {
     loadRFQs(currentPage);
   }, [currentPage, loadRFQs]);
 
-  useListDeepLink(rfqs, loading, (rfq) => setDetailRfq(rfq), { paramNames: ["id"] });
+  useListDeepLink(rfqs, loading, (rfq) => setDetailRfq(rfq), {
+    paramNames: ["id"],
+    resolve: async (_param, value) => {
+      const r = await rfqApi.getById(value).catch(() => null);
+      if (!r) return null;
+      const categoryMap = await getCategoryNameMap().catch(() => new Map<string, string>());
+      const raw = r.category || r.categoryName || r.categoryId;
+      const str = raw != null ? String(raw) : "";
+      return {
+        ...r,
+        id: String(r.id || r.rfqId),
+        rfqNumber: formatRfqRef(r.rfqId || r.id, r.rfqNumber),
+        category: displayCategoryName(str, { map: categoryMap }),
+        categoryId: r.categoryId != null ? String(r.categoryId) : undefined,
+        sourcingType: r.sourcingType || "RFQ",
+        sealedBidding: !!r.sealedBidding,
+        maxBudget: r.maxBudget ?? r.estimatedValue ?? 0,
+        bidCount: r.bidCount ?? 0,
+        currentRound: r.currentRound || undefined,
+        deadline: r.deadline,
+        createdAt: r.createdAt,
+      } as RFQ;
+    },
+  });
 
   useEffect(() => {
     const requisitionId = searchParams.get("requisitionId");
@@ -476,23 +549,28 @@ export default function RFQPage() {
     setBidsCompareLoading(true);
     setBidsCompareRfqId(rfqId);
     try {
+      const rfqMeta = rfqs.find((r) => r.id === rfqId);
       const [rankedData, vendorMap] = await Promise.all([
-        bidApi.getRanked(rfqId).catch(() => bidApi.getByRfq(rfqId)),
+        fetchRankedBids(rfqId, rfqMeta?.sourcingType),
         getVendorNameMap(),
       ]);
-      const normalised = (rankedData as any[]).map((b: any) =>
-        normaliseBid(
-          {
-            ...b,
-            vendorName: displayVendorName(b.vendorId, { name: b.vendorName, map: vendorMap }),
-          },
-          displayVendorName(b.vendorId, { name: b.vendorName, map: vendorMap }),
-        ),
-      );
+      const normalised = (rankedData as any[])
+        .filter((b: any) => (b.status || "").toUpperCase() !== "WITHDRAWN")
+        .map((b: any) =>
+          normaliseBid(
+            {
+              ...b,
+              vendorName: displayVendorName(b.vendorId, { name: b.vendorName, map: vendorMap }),
+            },
+            displayVendorName(b.vendorId, { name: b.vendorName, map: vendorMap }),
+          ),
+        );
       const kpis = await loadVendorKpis(normalised.map((b) => b.vendorId));
       setBidsCompareBids(normalised);
       setBidsCompareKpis(kpis);
-      const top = normalised.find((b) => b.score > 0) ?? normalised[0];
+      const top = isAuction(rfqMeta)
+        ? normalised[0]
+        : (normalised.find((b) => b.score > 0) ?? normalised[0]);
       setBidsCompareSelectedId(top?.id ?? "");
     } catch {
       setBidsCompareBids([]);
@@ -612,12 +690,12 @@ export default function RFQPage() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-xl font-semibold text-gray-900">
-                {isVendor ? "Open RFQs" : "RFQ & Bidding"}
+                {isVendor ? "Opportunities" : "Source"}
               </h1>
               <p className="text-xs text-gray-500 mt-0.5">
                 {isVendor
-                  ? "Browse opportunities and submit bids"
-                  : "Manage requests and vendor bids"}
+                  ? "Customer RFQs you can bid on — sales portal view"
+                  : "Request quotes, compare bids, and award suppliers"}
               </p>
             </div>
             <div className="flex gap-2">
@@ -639,7 +717,7 @@ export default function RFQPage() {
             </div>
           </div>
 
-          {!isVendor && <ProcurementPipelineBanner activeStep="award" />}
+          {!isVendor && <ProcurementPipelineBanner activeStep="rfq" />}
 
           {/* Stats strip */}
           <div className="grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-gray-200 border border-gray-200 rounded">
@@ -755,6 +833,7 @@ export default function RFQPage() {
                           <SelectItem value="RFQ">RFQ</SelectItem>
                           <SelectItem value="RFI">RFI</SelectItem>
                           <SelectItem value="RFP">RFP</SelectItem>
+                          <SelectItem value="AUCTION">Auction</SelectItem>
                         </SelectContent>
                       </Select>
                     )}
@@ -854,6 +933,16 @@ export default function RFQPage() {
                                     {rfq.sourcingType}
                                   </span>
                                 )}
+                                {isSealedOpen(rfq) && (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800">
+                                    Sealed
+                                  </span>
+                                )}
+                                {isAuction(rfq) && rfq.currentRound?.roundNumber != null && rfq.currentRound.roundNumber > 1 && (
+                                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                    R{rfq.currentRound.roundNumber}
+                                  </span>
+                                )}
                               </div>
                             </TableCell>
                             {!isVendor && (
@@ -866,7 +955,7 @@ export default function RFQPage() {
                               </TableCell>
                             )}
                             <TableCell className="text-xs font-semibold text-gray-900 py-2.5">
-                              {rfq.maxBudget ? `$${rfq.maxBudget.toLocaleString()}` : "—"}
+                              {rfq.maxBudget ? formatMoney(rfq.maxBudget) : "—"}
                             </TableCell>
                             <TableCell className="py-2.5">
                               {deadline ? (
@@ -879,7 +968,16 @@ export default function RFQPage() {
                             </TableCell>
                             <TableCell className="text-right py-2.5" onClick={(e) => e.stopPropagation()}>
                               {isVendor ? (
-                                alreadyBid ? (
+                                alreadyBid && isOpen && isAuction(rfq) ? (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-7 text-[11px] rounded"
+                                    onClick={(e) => openSubmitBid(rfq, e)}
+                                  >
+                                    Revise Bid
+                                  </Button>
+                                ) : alreadyBid ? (
                                   <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-1 rounded bg-emerald-50 text-emerald-700">
                                     <CheckCircle2 className="h-3 w-3" />Bid submitted
                                   </span>
@@ -918,6 +1016,22 @@ export default function RFQPage() {
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem className="text-xs" onClick={() => handleCloseRfq(rfq.id)}>
                                           Close RFQ
+                                        </DropdownMenuItem>
+                                      </>
+                                    )}
+                                    {canUpdateRfq && isAuction(rfq) && ["OPEN", "CLOSED"].includes(rfq.status?.toUpperCase()) && (
+                                      <>
+                                        <DropdownMenuItem
+                                          className="text-xs"
+                                          onClick={() => handleOpenNextRound(rfq, false)}
+                                        >
+                                          Open next round (live prices)
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          className="text-xs"
+                                          onClick={() => handleOpenNextRound(rfq, true)}
+                                        >
+                                          Open next round (sealed)
                                         </DropdownMenuItem>
                                       </>
                                     )}
@@ -1096,7 +1210,7 @@ export default function RFQPage() {
                           onClick={() => setDetailBid(bid)}
                         >
                           <TableCell className="py-2.5">
-                            <p className="text-xs font-medium font-mono">BID-{String(bid.id).padStart(4, "0")}</p>
+                            <p className="text-xs font-medium font-mono">{formatBidRef(bid.id)}</p>
                           </TableCell>
                           <TableCell className="text-xs text-gray-600 py-2.5 max-w-[140px] truncate">
                             {bid.rfqTitle || formatRfqRef(bid.rfqId)}
@@ -1105,7 +1219,9 @@ export default function RFQPage() {
                             <TableCell className="text-xs text-gray-700 py-2.5">{bid.vendorName}</TableCell>
                           )}
                           <TableCell className="text-xs font-semibold text-gray-900 py-2.5">
-                            ${bid.bidAmount?.toLocaleString() || 0}
+                            {bid.amountSealed
+                              ? <span className="text-amber-700 text-[11px]">Sealed</span>
+                              : formatMoney(bid.bidAmount)}
                           </TableCell>
                           <TableCell className="text-xs text-gray-600 py-2.5">{bid.deliveryTime}</TableCell>
                           {!isVendor && (
@@ -1187,7 +1303,7 @@ export default function RFQPage() {
                             <TableCell className="text-xs text-gray-700 py-2.5">{rfq.title}</TableCell>
                             <TableCell className="text-xs text-gray-600 py-2.5">{rfq.category || "—"}</TableCell>
                             <TableCell className="text-xs font-semibold text-gray-900 py-2.5">
-                              {rfq.maxBudget ? `$${rfq.maxBudget.toLocaleString()}` : "—"}
+                              {rfq.maxBudget ? formatMoney(rfq.maxBudget) : "—"}
                             </TableCell>
                             <TableCell className="text-xs text-gray-500 py-2.5">
                               {rfq.deadline ? new Date(rfq.deadline).toLocaleDateString() : "—"}
@@ -1195,7 +1311,7 @@ export default function RFQPage() {
                             <TableCell className="py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                               {canCreatePO && (
                                 <Button size="sm" variant="outline" className="h-7 text-[11px]" asChild>
-                                  <Link href={`/procurement?rfqId=${rfq.id}`}>Create PO</Link>
+                                  <Link href={`/orders?rfqId=${rfq.id}`}>Create PO</Link>
                                 </Button>
                               )}
                             </TableCell>
@@ -1207,7 +1323,7 @@ export default function RFQPage() {
                           <TableCell colSpan={6} className="py-3 bg-gray-50/80">
                             <p className="text-[10px] text-gray-500 px-2">
                               {awardedCount - awardedNeedsPo.length} awarded RFQ(s) already have a PO —{" "}
-                              <Link href="/procurement" className="text-emerald-700 hover:underline">view in PO Approval</Link>
+                              <Link href="/orders" className="text-emerald-700 hover:underline">view in Orders</Link>
                             </p>
                           </TableCell>
                         </TableRow>
@@ -1257,7 +1373,7 @@ export default function RFQPage() {
                   </div>
                   <div>
                     <p className="text-gray-400 mb-1">Budget</p>
-                    <p className="font-medium text-gray-800">{detailRfq.maxBudget ? `$${detailRfq.maxBudget.toLocaleString()}` : "—"}</p>
+                    <p className="font-medium text-gray-800">{detailRfq.maxBudget ? formatMoney(detailRfq.maxBudget) : "—"}</p>
                   </div>
                   {!isVendor && (
                     <div>
@@ -1287,8 +1403,34 @@ export default function RFQPage() {
                 {isVendor && myBidRfqIds.has(detailRfq.id) && (
                   <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-100 rounded px-3 py-2 text-xs text-emerald-700">
                     <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0" />
-                    You have already submitted a bid for this RFQ.
+                    {isAuction(detailRfq) && detailRfq.status?.toUpperCase() === "OPEN"
+                      ? "You have an active auction bid — revise downward until the round closes."
+                      : "You have already submitted a bid for this RFQ."}
                   </div>
+                )}
+                {isAuction(detailRfq) && detailRfq.currentRound && (
+                  <div className="rounded border border-amber-100 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Auction round {detailRfq.currentRound.roundNumber} · {detailRfq.currentRound.status}
+                    {detailRfq.currentRound.closesAt
+                      ? ` · closes ${new Date(detailRfq.currentRound.closesAt).toLocaleString()}`
+                      : ""}
+                    {isSealedOpen(detailRfq) ? " · competing prices sealed" : ""}
+                  </div>
+                )}
+                {canCreatePO && detailRfq.status?.toUpperCase() === "AWARDED" && !hasPoForRfq(rfqIdsWithPo, detailRfq.id) && (
+                  <WorkflowNextStep
+                    message="Vendor awarded — create the purchase order."
+                    href={`/orders?rfqId=${detailRfq.id}`}
+                    linkLabel="Create PO"
+                  />
+                )}
+                {detailRfq && hasPoForRfq(rfqIdsWithPo, detailRfq.id) && rfqPoLinks[detailRfq.id] && (
+                  <WorkflowNextStep
+                    message="PO already created for this award."
+                    href={`/orders?id=${rfqPoLinks[detailRfq.id].poId}`}
+                    linkLabel={`View ${rfqPoLinks[detailRfq.id].poNumber}`}
+                    variant="blue"
+                  />
                 )}
               </div>
             )}
@@ -1306,7 +1448,20 @@ export default function RFQPage() {
                     loadBidsComparison(rfq.id);
                   }}
                 >
-                  View Scores
+                  {isAuction(detailRfq)
+                    ? (isSealedOpen(detailRfq) ? "Submitted bids (sealed)" : "Price leaderboard")
+                    : "View Scores"}
+                </Button>
+              )}
+              {canUpdateRfq && detailRfq && isAuction(detailRfq)
+                && ["OPEN", "CLOSED"].includes(detailRfq.status?.toUpperCase()) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="rounded"
+                  onClick={() => handleOpenNextRound(detailRfq, false)}
+                >
+                  Open next round
                 </Button>
               )}
               {canEvaluateBids && detailRfq && ["EVALUATING", "CLOSED"].includes(detailRfq.status?.toUpperCase()) && (
@@ -1316,12 +1471,12 @@ export default function RFQPage() {
               )}
               {canCreatePO && detailRfq?.status?.toUpperCase() === "AWARDED" && !hasPoForRfq(rfqIdsWithPo, detailRfq.id) && (
                 <Button size="sm" className="rounded" asChild>
-                  <Link href={`/procurement?rfqId=${detailRfq.id}`} onClick={() => setDetailRfq(null)}>Create PO</Link>
+                  <Link href={`/orders?rfqId=${detailRfq.id}`} onClick={() => setDetailRfq(null)}>Create PO</Link>
                 </Button>
               )}
               {detailRfq && hasPoForRfq(rfqIdsWithPo, detailRfq.id) && rfqPoLinks[detailRfq.id] && (
                 <Button size="sm" variant="outline" className="rounded" asChild>
-                  <Link href={`/procurement?id=${rfqPoLinks[detailRfq.id].poId}`} onClick={() => setDetailRfq(null)}>
+                  <Link href={`/orders?id=${rfqPoLinks[detailRfq.id].poId}`} onClick={() => setDetailRfq(null)}>
                     View PO ({rfqPoLinks[detailRfq.id].poNumber})
                   </Link>
                 </Button>
@@ -1331,14 +1486,17 @@ export default function RFQPage() {
                   Edit RFQ
                 </Button>
               )}
-              {isVendor && detailRfq?.status?.toUpperCase() === "OPEN" && !myBidRfqIds.has(detailRfq.id) && (
-                <Button
-                  size="sm"
-                  className="rounded"
-                  onClick={() => { const rfq = detailRfq; setDetailRfq(null); openSubmitBid(rfq); }}
-                >
-                  <Gavel className="mr-1.5 h-3.5 w-3.5" />Submit Bid
-                </Button>
+              {isVendor && detailRfq?.status?.toUpperCase() === "OPEN" && (
+                (!myBidRfqIds.has(detailRfq.id) || isAuction(detailRfq)) && (
+                  <Button
+                    size="sm"
+                    className="rounded"
+                    onClick={() => { const rfq = detailRfq; setDetailRfq(null); openSubmitBid(rfq); }}
+                  >
+                    <Gavel className="mr-1.5 h-3.5 w-3.5" />
+                    {myBidRfqIds.has(detailRfq.id) ? "Revise Bid" : "Submit Bid"}
+                  </Button>
+                )
               )}
             </DialogFooter>
           </DialogContent>
@@ -1349,7 +1507,7 @@ export default function RFQPage() {
           <DialogContent className="sm:max-w-[480px] rounded">
             <DialogHeader>
               <DialogTitle className="text-sm">
-                {isVendor ? "Your Bid" : "Bid Review"} — {detailBid?.rfqTitle || (detailBid?.rfqId ? `RFQ-${String(detailBid.rfqId).padStart(6, "0")}` : "RFQ")}
+                {isVendor ? "Your Bid" : "Bid Review"} — {detailBid?.rfqTitle || (detailBid?.rfqId ? formatRfqRef(detailBid.rfqId) : "RFQ")}
               </DialogTitle>
               <DialogDescription className="text-xs">
                 {isVendor ? "Your submitted bid details" : "Vendor bid details and scoring"}
@@ -1370,7 +1528,11 @@ export default function RFQPage() {
                   </div>
                   <div>
                     <p className="text-gray-400 mb-1">Bid Amount</p>
-                    <p className="font-medium text-gray-800 text-base">${(detailBid as any).bidAmount?.toLocaleString()}</p>
+                    <p className="font-medium text-gray-800 text-base">
+                      {(detailBid as any).amountSealed
+                        ? "Sealed"
+                        : formatMoney((detailBid as any).bidAmount)}
+                    </p>
                   </div>
                   <div>
                     <p className="text-gray-400 mb-1">Delivery Time</p>
@@ -1412,7 +1574,11 @@ export default function RFQPage() {
             <DialogHeader>
               <DialogTitle className="text-sm">Award Contract</DialogTitle>
               <DialogDescription className="text-xs">
-                Compare bid scores and vendor history KPIs for {rfqToAward?.title}. Confirm the recommended winner or select another row.
+                {isAuction(rfqToAward)
+                  ? (isSealedOpen(rfqToAward)
+                    ? `Sealed auction for ${rfqToAward?.title} — close the event to reveal prices before awarding.`
+                    : `Price leaderboard for ${rfqToAward?.title}. Lowest active bid is selected by default.`)
+                  : `Compare bid scores and vendor history KPIs for ${rfqToAward?.title}. Confirm the recommended winner or select another row.`}
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-4 py-2">
@@ -1434,7 +1600,7 @@ export default function RFQPage() {
                           try {
                             await bidApi.evaluateAll(rfqToAward.id);
                             const [updated, vendorMap] = await Promise.all([
-                              bidApi.getRanked(rfqToAward.id).catch(() => bidApi.getByRfq(rfqToAward.id)),
+                              fetchRankedBids(rfqToAward.id, rfqToAward.sourcingType),
                               getVendorNameMap(),
                             ]);
                             const refreshed = (updated as any[])
@@ -1447,7 +1613,7 @@ export default function RFQPage() {
                                   displayVendorName(b.vendorId, { name: b.vendorName, map: vendorMap }),
                                 ),
                               )
-                              .filter((b) => !["REJECTED", "AWARDED"].includes(b.status?.toUpperCase() ?? ""));
+                              .filter((b) => !["REJECTED", "AWARDED", "WITHDRAWN"].includes(b.status?.toUpperCase() ?? ""));
                             const kpis = await loadVendorKpis(refreshed.map((b) => b.vendorId));
                             setAwardVendorKpis(kpis);
                             setBidsToAward(refreshed);
@@ -1485,79 +1651,34 @@ export default function RFQPage() {
         </Dialog>
 
         {/* ── Submit Bid Dialog ─────────────────────────────────────────────── */}
-        <Dialog open={submitBidOpen} onOpenChange={(o) => { if (!o) { setSubmitBidOpen(false); setSubmitBidRfq(null); } }}>
-          <DialogContent className="sm:max-w-[500px] rounded">
-            <DialogHeader>
-              <DialogTitle className="text-sm flex items-center gap-2">
-                <Gavel className="h-4 w-4 text-primary" />
-                Submit Your Bid
-              </DialogTitle>
-              <DialogDescription className="text-xs">
-                {submitBidRfq?.title} &mdash; Budget: {submitBidRfq?.maxBudget ? `$${submitBidRfq.maxBudget.toLocaleString()}` : "Not specified"}
-              </DialogDescription>
-            </DialogHeader>
-            {submitBidRfq && (
-              <div className="space-y-3 py-2">
-                {/* RFQ summary strip */}
-                <div className="rounded border border-gray-100 bg-gray-50 p-3 grid grid-cols-3 gap-3 text-xs">
-                  <div>
-                    <p className="text-gray-400 mb-0.5">Category</p>
-                    <p className="font-medium text-gray-700">{submitBidRfq.category || "—"}</p>
-                  </div>
-                  <div>
-                    <p className="text-gray-400 mb-0.5">Budget</p>
-                    <p className="font-medium text-gray-700">{submitBidRfq.maxBudget ? `$${submitBidRfq.maxBudget.toLocaleString()}` : "—"}</p>
-                  </div>
-                  <div>
-                    <p className="text-gray-400 mb-0.5">Deadline</p>
-                    <p className={`font-medium ${submitBidRfq.deadline && daysRemaining(submitBidRfq.deadline).urgent ? "text-red-600" : "text-gray-700"}`}>
-                      {submitBidRfq.deadline ? daysRemaining(submitBidRfq.deadline).label : "—"}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-medium">Bid Amount ($) *</Label>
-                    <Input
-                      type="number" min="0" step="0.01"
-                      value={bidAmount} onChange={(e) => setBidAmount(e.target.value)}
-                      placeholder="0.00" className="h-8 text-xs rounded"
-                    />
-                    {submitBidRfq.maxBudget && bidAmount && parseFloat(bidAmount) > submitBidRfq.maxBudget && (
-                      <p className="text-[10px] text-amber-600">Exceeds budget of ${submitBidRfq.maxBudget.toLocaleString()}</p>
-                    )}
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-medium">Delivery Days</Label>
-                    <Input
-                      type="number" min="1"
-                      value={bidDeliveryDays} onChange={(e) => setBidDeliveryDays(e.target.value)}
-                      placeholder="e.g. 14" className="h-8 text-xs rounded"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium">Technical Proposal</Label>
-                  <textarea
-                    value={bidProposal} onChange={(e) => setBidProposal(e.target.value)}
-                    placeholder="Describe your approach, qualifications, past experience with similar work, and why you're the best choice for this RFQ..."
-                    rows={5}
-                    className="w-full rounded border border-gray-200 px-3 py-2 text-xs resize-none focus:outline-none focus:ring-2 focus:ring-primary/50"
-                  />
-                </div>
-              </div>
-            )}
-            <DialogFooter>
-              <Button variant="outline" size="sm" className="rounded" onClick={() => setSubmitBidOpen(false)}>Cancel</Button>
-              <Button size="sm" className="rounded" disabled={submitBidLoading || !bidAmount} onClick={handleSubmitBid}>
-                {submitBidLoading && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
-                Submit Bid
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <SubmitBidDialog
+          open={submitBidOpen}
+          onOpenChange={(o) => {
+            if (!o) {
+              setSubmitBidOpen(false);
+              setSubmitBidRfq(null);
+            } else {
+              setSubmitBidOpen(true);
+            }
+          }}
+          rfq={submitBidRfq}
+          isAuction={!!submitBidRfq && isAuction(submitBidRfq)}
+          isRevising={!!(submitBidRfq && isAuction(submitBidRfq) && myBidRfqIds.has(submitBidRfq.id))}
+          bidAmount={bidAmount}
+          setBidAmount={setBidAmount}
+          bidDeliveryDays={bidDeliveryDays}
+          setBidDeliveryDays={setBidDeliveryDays}
+          bidProposal={bidProposal}
+          setBidProposal={setBidProposal}
+          loading={submitBidLoading}
+          onSubmit={handleSubmitBid}
+          deadlineLabel={
+            submitBidRfq?.deadline ? daysRemaining(submitBidRfq.deadline).label : "—"
+          }
+          deadlineUrgent={
+            !!(submitBidRfq?.deadline && daysRemaining(submitBidRfq.deadline).urgent)
+          }
+        />
       </DashboardLayout>
     </RequireAccess>
   );

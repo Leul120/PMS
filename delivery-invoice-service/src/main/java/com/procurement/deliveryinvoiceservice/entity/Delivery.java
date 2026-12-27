@@ -7,6 +7,7 @@ import org.hibernate.annotations.FilterDef;
 import org.hibernate.annotations.ParamDef;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -44,6 +45,13 @@ public class Delivery {
     private String qualityIssueTypes;
     /** Optional PO line qty for short-ship scoring */
     private Integer quantityOrdered;
+
+    /** Goods Receipt Note identifier, unique within the tenant when supplied. */
+    private String grnNumber;
+
+    private Long receivedBy;
+
+    private LocalDateTime receivedAt;
 
     @OneToMany(mappedBy = "delivery", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<DeliveryLine> lines = new ArrayList<>();

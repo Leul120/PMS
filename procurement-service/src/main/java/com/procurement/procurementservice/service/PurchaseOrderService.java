@@ -7,6 +7,7 @@ import com.procurement.procurementservice.entity.PurchaseOrder;
 import com.procurement.procurementservice.entity.PurchaseOrderLine;
 import com.procurement.procurementservice.entity.PurchaseRequisition;
 import com.procurement.procurementservice.entity.RequisitionItem;
+import com.procurement.procurementservice.entity.RequisitionItemAllocation;
 import com.procurement.procurementservice.event.POApprovedEvent;
 import com.procurement.procurementservice.event.POLineEvent;
 import com.procurement.procurementservice.infrastructure.client.RFQClient;
@@ -16,6 +17,7 @@ import com.procurement.procurementservice.repository.ApprovalHistoryRepository;
 import com.procurement.procurementservice.repository.PurchaseOrderRepository;
 import com.procurement.procurementservice.repository.PurchaseOrderSpecifications;
 import com.procurement.procurementservice.repository.PurchaseRequisitionRepository;
+import com.procurement.procurementservice.repository.RequisitionItemAllocationRepository;
 import com.procurement.procurementservice.tenant.TenantContext;
 import com.procurement.procurementservice.workflow.PurchaseOrderStatus;
 import com.procurement.procurementservice.workflow.RequisitionStatus;
@@ -45,6 +47,7 @@ public class PurchaseOrderService {
 
     private final PurchaseOrderRepository poRepository;
     private final PurchaseRequisitionRepository requisitionRepository;
+    private final RequisitionItemAllocationRepository allocationRepository;
     private final ApprovalHistoryRepository approvalHistoryRepository;
     private final OutboxService outboxService;
     private final VendorClient vendorClient;
@@ -54,6 +57,7 @@ public class PurchaseOrderService {
     private final DelegationService delegationService;
     private final BudgetService budgetService;
     private final PolicyService policyService;
+    private final ErpExportService erpExportService;
 
     @Transactional
     @DistributedLock(key = "'po:create:' + (#request.contractId != null ? #request.contractId : #request.rfqId)", waitTime = 5, leaseTime = 30)
@@ -77,6 +81,7 @@ public class PurchaseOrderService {
         po.setIssueDate(LocalDate.now());
         po.setExpectedDeliveryDate(request.getExpectedDeliveryDate());
         po.setCreatedBy(userId);
+        po.setDepartment(request.getDepartment());
         po.setCostCenter(request.getCostCenter());
         po.setGlAccount(request.getGlAccount());
         po.setCurrency(request.getCurrency() != null && !request.getCurrency().isBlank()
@@ -90,7 +95,8 @@ public class PurchaseOrderService {
 
         if (fromContract) {
             var contract = contractService.consumeForRelease(
-                request.getContractId(), request.getVendorId(), request.getTotalAmount());
+                request.getContractId(), request.getVendorId(), request.getTotalAmount(),
+                request.getLines());
             po.setContractId(contract.getId());
             if (po.getCostCenter() == null) po.setCostCenter(contract.getCostCenter());
             if (po.getGlAccount() == null) po.setGlAccount(contract.getGlAccount());
@@ -137,7 +143,7 @@ public class PurchaseOrderService {
         String lineCategory = request.getLines() != null && !request.getLines().isEmpty()
             ? request.getLines().get(0).getCategory() : null;
         assertVendorEligible(request.getVendorId());
-        policyService.evaluate(tenantId, request.getTotalAmount(), null, lineCategory,
+        policyService.evaluate(tenantId, request.getTotalAmount(), po.getDepartment(), lineCategory,
             po.getCostCenter(), request.getVendorId(), fromContract);
 
         if (workflowEngineService.isPoAutoApproved(tenantId, request.getTotalAmount())) {
@@ -169,10 +175,11 @@ public class PurchaseOrderService {
         }
 
         if (PurchaseOrderStatus.APPROVED.equals(savedPO.getStatus())) {
-            budgetService.commit(savedPO.getTenantId(), null, savedPO.getCostCenter(),
+            budgetService.commit(savedPO.getTenantId(), savedPO.getDepartment(), savedPO.getCostCenter(),
                 savedPO.getTotalAmount(), savedPO.getCurrency(), false);
             publishApprovedEvent(savedPO);
             publishSpendCommitted(savedPO);
+            erpExportService.enqueueOnApprove(savedPO);
         } else if (PurchaseOrderStatus.PENDING_APPROVAL.equals(savedPO.getStatus())) {
             publishApprovalPendingEvent(savedPO);
         }
@@ -317,6 +324,7 @@ public class PurchaseOrderService {
                 approvedPO.getTotalAmount(), approvedPO.getCurrency(), false);
             publishApprovedEvent(approvedPO);
             publishSpendCommitted(approvedPO);
+            erpExportService.enqueueOnApprove(approvedPO);
         } else if (PurchaseOrderStatus.PENDING_APPROVAL.equals(approvedPO.getStatus())) {
             if (approvedPO.getPendingSince() == null) {
                 approvedPO.setPendingSince(LocalDateTime.now());
@@ -470,12 +478,31 @@ public class PurchaseOrderService {
         try {
             PurchaseRequisition requisition = requisitionRepository.findById(requisitionId).orElse(null);
             if (requisition == null) return;
-            if (RequisitionStatus.APPROVED.equals(requisition.getStatus())) {
-                RequisitionStatus.validateTransition(requisition.getStatus(), RequisitionStatus.CONVERTED_TO_PO);
-                requisition.setStatus(RequisitionStatus.CONVERTED_TO_PO);
-                requisition.setUpdatedAt(LocalDateTime.now());
-                requisitionRepository.save(requisition);
+            if (!RequisitionStatus.APPROVED.equals(requisition.getStatus())) return;
+
+            boolean fullySourced = requisition.getItems() != null
+                && !requisition.getItems().isEmpty()
+                && requisition.getItems().stream().allMatch(item -> {
+                    int qty = item.getQuantity() != null ? item.getQuantity() : 0;
+                    int alloc = item.getAllocatedQuantity() != null ? item.getAllocatedQuantity() : 0;
+                    return qty <= 0 || alloc >= qty;
+                });
+            // Whole-PR convert only when every line is fully allocated (multi-PO / multi-RFQ splits stay APPROVED).
+            if (!fullySourced) {
+                // No allocations yet (legacy whole-PR → PO): treat as fully converted.
+                boolean anyAllocated = requisition.getItems() != null && requisition.getItems().stream()
+                    .anyMatch(i -> i.getAllocatedQuantity() != null && i.getAllocatedQuantity() > 0);
+                if (anyAllocated) {
+                    log.info("Requisition {} remains APPROVED — open quantity still available for further splits",
+                        requisitionId);
+                    return;
+                }
             }
+
+            RequisitionStatus.validateTransition(requisition.getStatus(), RequisitionStatus.CONVERTED_TO_PO);
+            requisition.setStatus(RequisitionStatus.CONVERTED_TO_PO);
+            requisition.setUpdatedAt(LocalDateTime.now());
+            requisitionRepository.save(requisition);
         } catch (Exception e) {
             log.warn("Could not mark requisition {} as CONVERTED_TO_PO: {}", requisitionId, e.getMessage());
         }
@@ -523,8 +550,42 @@ public class PurchaseOrderService {
             if (requisition == null || requisition.getItems() == null || requisition.getItems().isEmpty()) {
                 return;
             }
+            if (po.getDepartment() == null) po.setDepartment(requisition.getDepartment());
+            if (po.getCostCenter() == null) po.setCostCenter(requisition.getCostCenter());
+            if (po.getGlAccount() == null) po.setGlAccount(requisition.getGlAccount());
+            Map<Long, RequisitionItem> itemsById = requisition.getItems().stream()
+                .collect(Collectors.toMap(RequisitionItem::getItemId, i -> i));
+
             List<PurchaseOrderLine> lines = new ArrayList<>();
             int lineNumber = 1;
+
+            if (po.getRfqId() != null) {
+                List<RequisitionItemAllocation> allocs =
+                    allocationRepository.findByRequisitionIdAndRfqId(po.getRequisitionId(), po.getRfqId());
+                if (!allocs.isEmpty()) {
+                    for (RequisitionItemAllocation alloc : allocs) {
+                        RequisitionItem item = itemsById.get(alloc.getRequisitionItemId());
+                        if (item == null) continue;
+                        PurchaseOrderLine line = new PurchaseOrderLine();
+                        line.setTenantId(tenantId);
+                        line.setPo(po);
+                        line.setItemCode(item.getItemCode());
+                        line.setItemName(item.getItemName());
+                        line.setDescription(item.getDescription());
+                        line.setQuantity(alloc.getQuantityAllocated());
+                        line.setReceivedQuantity(0);
+                        line.setUnit(item.getUnit());
+                        line.setUnitPrice(item.getEstimatedUnitPrice());
+                        line.setCategory(item.getCategory());
+                        line.setLineNumber(lineNumber++);
+                        line.setInventoryItemId(item.getInventoryItemId());
+                        lines.add(line);
+                    }
+                    po.setLines(lines);
+                    return;
+                }
+            }
+
             for (RequisitionItem item : requisition.getItems()) {
                 PurchaseOrderLine line = new PurchaseOrderLine();
                 line.setTenantId(tenantId);
@@ -675,6 +736,13 @@ public class PurchaseOrderService {
                 .category(line.getCategory())
                 .lineNumber(line.getLineNumber())
                 .inventoryItemId(line.getInventoryItemId())
+                .remainingReceiptQuantity(Math.max(0, (line.getQuantity() != null ? line.getQuantity() : 0)
+                    - (line.getReceivedQuantity() != null ? line.getReceivedQuantity() : 0)))
+                .lineTotal((line.getUnitPrice() != null ? line.getUnitPrice() : BigDecimal.ZERO)
+                    .multiply(BigDecimal.valueOf(line.getQuantity() != null ? line.getQuantity() : 0)))
+                .remainingReceiptValue((line.getUnitPrice() != null ? line.getUnitPrice() : BigDecimal.ZERO)
+                    .multiply(BigDecimal.valueOf(Math.max(0, (line.getQuantity() != null ? line.getQuantity() : 0)
+                        - (line.getReceivedQuantity() != null ? line.getReceivedQuantity() : 0)))))
                 .build())
             .collect(Collectors.toList()) : List.of();
         int orderedQty = lines.stream().mapToInt(l -> l.getQuantity() != null ? l.getQuantity() : 0).sum();
@@ -699,6 +767,7 @@ public class PurchaseOrderService {
             .contractId(po.getContractId())
             .requisitionId(po.getRequisitionId())
             .bidId(po.getBidId())
+            .department(po.getDepartment())
             .vendorId(po.getVendorId())
             .vendorName(vendorName)
             .totalAmount(po.getTotalAmount())

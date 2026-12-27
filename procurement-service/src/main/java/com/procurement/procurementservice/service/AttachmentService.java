@@ -42,7 +42,7 @@ public class AttachmentService {
 
     @Transactional
     public AttachmentResponse upload(String entityType, Long entityId, MultipartFile file,
-                                     String documentName, Long userId) {
+                                     String documentName, String documentCategory, Long userId) {
         if (file == null || file.isEmpty()) {
             throw new RuntimeException("File is required");
         }
@@ -61,6 +61,8 @@ public class AttachmentService {
             a.setEntityId(entityId);
             a.setDocumentName(documentName != null && !documentName.isBlank()
                 ? documentName : file.getOriginalFilename());
+            a.setDocumentCategory(documentCategory != null && !documentCategory.isBlank()
+                ? documentCategory.trim().toUpperCase() : null);
             a.setOriginalFilename(file.getOriginalFilename());
             a.setContentType(contentType);
             a.setFileContent(file.getBytes());
@@ -94,6 +96,7 @@ public class AttachmentService {
             .entityType(a.getEntityType())
             .entityId(a.getEntityId())
             .documentName(a.getDocumentName())
+            .documentCategory(a.getDocumentCategory())
             .originalFilename(a.getOriginalFilename())
             .contentType(a.getContentType())
             .uploadedBy(a.getUploadedBy())

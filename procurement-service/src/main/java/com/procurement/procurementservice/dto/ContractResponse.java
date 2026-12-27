@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -29,7 +30,11 @@ public class ContractResponse {
     private String glAccount;
     private Long sourceRfqId;
     private String notes;
+    private Integer amendmentVersion;
+    private BigDecimal potentialSavings;
+    private BigDecimal realizedSavings;
     private Long createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private List<ContractLineResponse> lines;
 }

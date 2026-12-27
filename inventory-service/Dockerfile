@@ -1,9 +1,10 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /app
 
-# Download dependencies first (cached if pom.xml doesn't change)
+# Copy pom and install AI-Synapse SDK locally
 COPY pom.xml .
-RUN --mount=type=cache,target=/root/.m2 mvn dependency:go-offline -B
+COPY libs/aisynapse-sdk-java-1.0.0.jar ./aisynapse-sdk-java-1.0.0.jar
+RUN --mount=type=cache,target=/root/.m2 mvn install:install-file -Dfile=aisynapse-sdk-java-1.0.0.jar -DgroupId=com.aisynapse -DartifactId=aisynapse-sdk-java -Dversion=1.0.0 -Dpackaging=jar && mvn dependency:go-offline -B
 
 # Copy source code and build (bust: p2-p3-replenish-20260719)
 COPY src ./src

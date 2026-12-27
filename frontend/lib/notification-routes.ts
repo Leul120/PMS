@@ -25,7 +25,7 @@ export function resolveNotificationRoute(n: NotificationLinkSource): string | nu
       if (!id) {
         return titleLower.includes("requisition") || titleLower.includes("pr-")
           ? "/requisitions"
-          : "/procurement";
+          : "/orders";
       }
       if (titleLower.includes("requisition") || titleLower.includes("pr-")) {
         return `/requisitions?id=${id}`;
@@ -33,7 +33,7 @@ export function resolveNotificationRoute(n: NotificationLinkSource): string | nu
       if (titleLower.includes("report") || titleLower.includes("spend") || titleLower.includes("analytics")) {
         return "/analytics";
       }
-      return `/procurement?id=${id}`;
+      return `/orders?id=${id}`;
     case "DELIVERY":
     case "DELIVERY_UPDATE":
       return id ? `/deliveries?poId=${id}` : "/deliveries";

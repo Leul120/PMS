@@ -27,6 +27,10 @@ import { useToast } from "@/hooks/use-toast";
 import { useTableColumns } from "@/hooks/use-table-columns";
 import { inventoryApi, requisitionApi } from "@/lib/api";
 import { ColumnCustomizer } from "@/components/column-customizer";
+import { OPS_TABS } from "./tab-config";
+import { OnOrderPanel } from "./panels/on-order-panel";
+import { ValuationPanel } from "./panels/valuation-panel";
+import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
 import {
   LOCATION_COLUMNS,
   MOVEMENT_COLUMNS,
@@ -1569,9 +1573,10 @@ export default function InventoryOpsPage() {
     <RequireAccess permission="inventory:update">
       <DashboardLayout>
         <div className="space-y-4 p-4 md:p-6">
+          <ProcurementPipelineBanner activeStep="inventory" />
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h1 className="text-xl font-semibold tracking-tight">Inventory operations</h1>
+              <h1 className="text-xl font-semibold tracking-tight">Warehouse ops</h1>
               <p className="text-sm text-muted-foreground">
                 Locations, warehouse receive/putaway/pick, transfers, and valuation
               </p>
@@ -1586,82 +1591,14 @@ export default function InventoryOpsPage() {
 
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList className="flex h-auto flex-wrap gap-1">
-              <TabsTrigger value="locations" className="gap-1.5">
-                <MapPin className="h-3.5 w-3.5" /> Locations
-              </TabsTrigger>
-              <TabsTrigger value="movements" className="gap-1.5">
-                <ScrollText className="h-3.5 w-3.5" /> Movements
-              </TabsTrigger>
-              {moduleOn(config, "TRANSFERS") && (
-                <TabsTrigger value="transfers" className="gap-1.5">
-                  <ArrowLeftRight className="h-3.5 w-3.5" /> Transfers
-                </TabsTrigger>
-              )}
-              {moduleOn(config, "WAREHOUSE") && (
-                <TabsTrigger value="warehouse" className="gap-1.5">
-                  <Package className="h-3.5 w-3.5" /> Warehouse
-                </TabsTrigger>
-              )}
-              {moduleOn(config, "WAREHOUSE") && (
-                <TabsTrigger value="waves" className="gap-1.5">
-                  <Waves className="h-3.5 w-3.5" /> Waves &amp; packs
-                </TabsTrigger>
-              )}
-              {moduleOn(config, "CYCLE_COUNTS") && (
-                <TabsTrigger value="counts" className="gap-1.5">
-                  <ClipboardCheck className="h-3.5 w-3.5" /> Counts
-                </TabsTrigger>
-              )}
-              {moduleOn(config, "LOT_TRACKING") && (
-                <TabsTrigger value="lots" className="gap-1.5">
-                  <Layers className="h-3.5 w-3.5" /> Lots
-                </TabsTrigger>
-              )}
-              {moduleOn(config, "KITS") && (
-                <TabsTrigger value="kits" className="gap-1.5">
-                  <Boxes className="h-3.5 w-3.5" /> Kits
-                </TabsTrigger>
-              )}
-              {moduleOn(config, "RESERVATIONS") && (
-                <TabsTrigger value="reservations" className="gap-1.5">
-                  <Lock className="h-3.5 w-3.5" /> Reservations
-                </TabsTrigger>
-              )}
-              <TabsTrigger value="on-order" className="gap-1.5">
-                <Truck className="h-3.5 w-3.5" /> On order
-              </TabsTrigger>
-              {moduleOn(config, "ATTRIBUTES") && (
-                <TabsTrigger value="attributes" className="gap-1.5">
-                  <Tag className="h-3.5 w-3.5" /> Attributes
-                </TabsTrigger>
-              )}
-              {moduleOn(config, "RETURNS") && (
-                <TabsTrigger value="returns" className="gap-1.5">
-                  <Undo2 className="h-3.5 w-3.5" /> Returns / RMA
-                </TabsTrigger>
-              )}
-              <TabsTrigger value="config" className="gap-1.5">
-                <Settings2 className="h-3.5 w-3.5" /> Config
-              </TabsTrigger>
-              <TabsTrigger value="valuation" className="gap-1.5">
-                <DollarSign className="h-3.5 w-3.5" /> Valuation
-              </TabsTrigger>
-              {moduleOn(config, "REPORTS") && (
-                <TabsTrigger value="reports" className="gap-1.5">
-                  <BarChart3 className="h-3.5 w-3.5" /> Reports
-                </TabsTrigger>
-              )}
-              <TabsTrigger value="approvals" className="gap-1.5">
-                <ClipboardCheck className="h-3.5 w-3.5" /> Approvals
-              </TabsTrigger>
-              <TabsTrigger value="outbox" className="gap-1.5">
-                <Inbox className="h-3.5 w-3.5" /> Outbox
-              </TabsTrigger>
-              {moduleOn(config, "WAREHOUSE") && (
-                <TabsTrigger value="rf-hu" className="gap-1.5">
-                  <ScanLine className="h-3.5 w-3.5" /> RF / HU
-                </TabsTrigger>
-              )}
+              {OPS_TABS.filter((t) => !t.module || moduleOn(config, t.module)).map((t) => {
+                const Icon = t.icon;
+                return (
+                  <TabsTrigger key={t.id} value={t.id} className="gap-1.5">
+                    <Icon className="h-3.5 w-3.5" /> {t.label}
+                  </TabsTrigger>
+                );
+              })}
             </TabsList>
 
             {loading && (
@@ -3374,58 +3311,11 @@ export default function InventoryOpsPage() {
             </TabsContent>
 
             <TabsContent value="on-order" className="space-y-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs text-muted-foreground">
-                  Expected inbound from approved POs. Does not reduce available stock until received.
-                </p>
-                <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => loadOnOrder()}>
-                  Refresh
-                </Button>
-              </div>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>PO</TableHead>
-                    <TableHead>SKU</TableHead>
-                    <TableHead>Ordered</TableHead>
-                    <TableHead>Received</TableHead>
-                    <TableHead>Remaining</TableHead>
-                    <TableHead>Unit cost</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {onOrderLines.map((l) => (
-                    <TableRow key={l.id}>
-                      <TableCell className="font-mono text-xs">#{l.poId}</TableCell>
-                      <TableCell className="font-mono text-xs">{l.itemCode}</TableCell>
-                      <TableCell className="text-xs">{l.qtyOrdered}</TableCell>
-                      <TableCell className="text-xs">{l.qtyReceived}</TableCell>
-                      <TableCell className="text-xs font-medium">{l.qtyRemaining}</TableCell>
-                      <TableCell className="text-xs">{l.unitCost ?? "—"}</TableCell>
-                      <TableCell className="text-xs">{l.status}</TableCell>
-                      <TableCell>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
-                          onClick={() => receiveFromSupplyLine(l)}
-                        >
-                          Receive
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {onOrderLines.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={8} className="py-8 text-center text-xs text-muted-foreground">
-                        No open purchase supply. Approve a PO with item codes to populate on-order.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
+              <OnOrderPanel
+                lines={onOrderLines}
+                onRefresh={() => loadOnOrder()}
+                onReceive={(l) => receiveFromSupplyLine(l)}
+              />
             </TabsContent>
 
             <TabsContent value="reservations" className="space-y-4">
@@ -4739,79 +4629,11 @@ export default function InventoryOpsPage() {
             </TabsContent>
 
             <TabsContent value="valuation" className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm text-muted-foreground">
-                  Method: <strong>{valuation?.valuationMethod || "—"}</strong>
-                  {" · "}
-                  Total:{" "}
-                  <strong>
-                    {valuation?.totalInventoryValue != null
-                      ? Number(valuation.totalInventoryValue).toLocaleString(undefined, {
-                          style: "currency",
-                          currency: "USD",
-                        })
-                      : "—"}
-                  </strong>
-                </p>
-                <div className="flex gap-2">
-                  <ColumnCustomizer
-                    defs={valCols.defs}
-                    prefs={valCols.prefs}
-                    onToggle={valCols.setVisible}
-                    onReorder={valCols.reorder}
-                    onReset={valCols.reset}
-                  />
-                  <Button size="sm" variant="outline" className="h-8 text-xs" onClick={loadValuation}>
-                    Refresh
-                  </Button>
-                </div>
-              </div>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    {valCols.columns.map((c) => (
-                      <TableHead key={c.id}>{c.label}</TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(valuation?.lines || []).map((line: any) => (
-                    <TableRow key={line.itemId}>
-                      {valCols.columns.map((c) => {
-                        if (c.id === "sku")
-                          return (
-                            <TableCell key={c.id} className="font-mono text-xs">
-                              {line.itemCode}
-                            </TableCell>
-                          );
-                        if (c.id === "name")
-                          return <TableCell key={c.id}>{line.name}</TableCell>;
-                        if (c.id === "qty")
-                          return <TableCell key={c.id}>{line.quantityOnHand}</TableCell>;
-                        if (c.id === "unitCost")
-                          return (
-                            <TableCell key={c.id} className="text-xs">
-                              {Number(line.unitCost || 0).toFixed(4)}
-                            </TableCell>
-                          );
-                        if (c.id === "value")
-                          return (
-                            <TableCell key={c.id} className="text-xs">
-                              {Number(line.extendedValue || 0).toFixed(2)}
-                            </TableCell>
-                          );
-                        if (c.id === "basis")
-                          return (
-                            <TableCell key={c.id} className="text-xs">
-                              {line.costingBasis}
-                            </TableCell>
-                          );
-                        return null;
-                      })}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ValuationPanel
+                valuation={valuation}
+                valCols={valCols}
+                onRefresh={loadValuation}
+              />
             </TabsContent>
 
             <TabsContent value="reports" className="space-y-4">

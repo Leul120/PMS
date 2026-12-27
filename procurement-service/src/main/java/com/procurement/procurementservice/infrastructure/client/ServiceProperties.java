@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 public class ServiceProperties {
     private ServiceConfig rfq;
     private ServiceConfig vendor;
+    private ServiceConfig inventory;
 
     @Data
     public static class ServiceConfig {

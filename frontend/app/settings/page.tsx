@@ -12,33 +12,48 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import { settingsApi, authApi } from "@/lib/api";
+import { setOrgFormatSettings } from "@/lib/format";
 import { RequireAuth } from "@/components/require-role";
-import { useAuthStore, isVendorRole } from "@/lib/auth-store";
+import { useAuthStore, isVendorRole, formatRoleLabel } from "@/lib/auth-store";
 import { RbacSettingsPanel } from "@/components/rbac-settings-panel";
 import { WorkflowSettingsPanel } from "@/components/workflow-settings-panel";
 import { DelegationSettingsPanel } from "@/components/delegation-settings-panel";
 import { PolicySettingsPanel } from "@/components/policy-settings-panel";
 import { MatchTolerancePanel } from "@/components/match-tolerance-panel";
+import { ErpSettingsPanel } from "@/components/erp-settings-panel";
+import { PunchoutSettingsPanel } from "@/components/punchout-settings-panel";
+import { OfficialDocumentsSettingsPanel } from "@/components/official-documents-settings-panel";
 import { Loader2, Save, Bell, Shield, Building2, CreditCard, Globe, AlertTriangle } from "lucide-react";
 
 export default function SettingsPage() {
   const { toast } = useToast();
   const searchParams = useSearchParams();
   const forcePwdChange = searchParams.get("changePassword") === "1";
-  const [activeTab, setActiveTab] = useState(forcePwdChange ? "security" : "general");
+  const tabParam = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState(
+    forcePwdChange ? "security" : tabParam || "general"
+  );
   const changePwdRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const user = useAuthStore((state) => state.user);
   const roleFamily = useAuthStore((state) => state.roleFamily);
   const hasPermission = useAuthStore((state) => state.hasPermission);
+  const hasRole = useAuthStore((state) => state.hasRole);
   const canUpdateSettings = hasPermission("settings:update");
   const canManageWorkflows = hasPermission("workflows:manage");
   const isVendor = isVendorRole(user?.role || user?.roleName, roleFamily);
+  const isSuperAdmin = hasRole(["SUPER_ADMIN"]);
   const canManageRbac = hasPermission("workflows:manage");
   const canViewPolicies = hasPermission("policies:read") || hasPermission("policies:manage");
   const canViewMatchTol = hasPermission("settings:read") || hasPermission("settings:update")
     || hasPermission("three-way-match:validate");
+  const canViewIntegrations =
+    !isVendor &&
+    (hasPermission("integrations:read") ||
+      hasPermission("integrations:manage") ||
+      hasPermission("settings:read") ||
+      hasPermission("settings:update"));
   const visibleTabCount =
     (isVendor ? 0 : 4) + // general, notifications, integrations, billing
     2 + // security, organisation
@@ -57,9 +72,12 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (forcePwdChange) {
+      setActiveTab("security");
       setTimeout(() => changePwdRef.current?.scrollIntoView({ behavior: "smooth" }), 300);
+      return;
     }
-  }, [forcePwdChange]);
+    if (tabParam) setActiveTab(tabParam);
+  }, [forcePwdChange, tabParam]);
 
   useEffect(() => {
     authApi.getMyTenant().then((t: any) => {
@@ -70,17 +88,17 @@ export default function SettingsPage() {
     }).catch(() => {});
   }, []);
 
-  // General settings
+  // General settings — empty until API returns (avoid presenting US defaults as truth)
   const [companyName, setCompanyName] = useState("");
   const [taxId, setTaxId] = useState("");
-  const [currency, setCurrency] = useState("USD");
-  const [timezone, setTimezone] = useState("UTC");
+  const [currency, setCurrency] = useState("");
+  const [timezone, setTimezone] = useState("");
   const [address, setAddress] = useState("");
   const [city, setCity] = useState("");
   const [state, setState] = useState("");
   const [zip, setZip] = useState("");
-  const [language, setLanguage] = useState("English (US)");
-  const [dateFormat, setDateFormat] = useState("MM/DD/YYYY");
+  const [language, setLanguage] = useState("");
+  const [dateFormat, setDateFormat] = useState("");
 
   // Notification settings
   const [emailNotifications, setEmailNotifications] = useState(true);
@@ -192,14 +210,21 @@ export default function SettingsPage() {
       if (settings) {
         setCompanyName(settings.companyName || "");
         setTaxId(settings.taxId || "");
-        setCurrency(settings.currency || "USD");
-        setTimezone(settings.timezone || "UTC");
+        setCurrency(settings.currency || "");
+        setTimezone(settings.timezone || "");
         setAddress(settings.address || "");
         setCity(settings.city || "");
         setState(settings.state || "");
         setZip(settings.zip || "");
-        setLanguage(settings.language || "English (US)");
-        setDateFormat(settings.dateFormat || "MM/DD/YYYY");
+        setLanguage(settings.language || "");
+        setDateFormat(settings.dateFormat || "");
+        setOrgFormatSettings({
+          currency: settings.currency,
+          timezone: settings.timezone,
+          dateFormat: settings.dateFormat,
+          language: settings.language,
+          locale: settings.locale,
+        });
       }
       if (notifications) {
         setEmailNotifications(notifications.email ?? true);
@@ -568,28 +593,24 @@ export default function SettingsPage() {
           </TabsContent>
 
           <TabsContent value="integrations" className="space-y-3">
-            <div className="border border-gray-200 rounded overflow-hidden">
-              <div className="flex items-center px-4 py-3 border-b border-gray-100">
-                <span className="text-xs font-medium text-gray-700">System Integrations</span>
-              </div>
-              <div className="p-4 space-y-3">
-                {[
-                  { name: "Email (SMTP)", status: "Configured", desc: "Outbound email for notifications and password resets", color: "bg-emerald-100 text-emerald-700" },
-                  { name: "Apache Kafka", status: "Active", desc: "Event streaming for real-time notifications", color: "bg-emerald-100 text-emerald-700" },
-                  { name: "Redis Cache", status: "Active", desc: "Distributed caching and session management", color: "bg-emerald-100 text-emerald-700" },
-                  { name: "ERP System", status: "Not configured", desc: "Connect to your ERP for inventory sync", color: "bg-gray-100 text-gray-600" },
-                  { name: "Payment Gateway", status: "Not configured", desc: "Enable automated invoice payments", color: "bg-gray-100 text-gray-600" },
-                ].map(({ name, status, desc, color }) => (
-                  <div key={name} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
-                    <div>
-                      <p className="text-xs font-medium text-gray-900">{name}</p>
-                      <p className="text-[11px] text-gray-500">{desc}</p>
+            {canViewIntegrations ? (
+              <>
+                <ErpSettingsPanel />
+                <PunchoutSettingsPanel />
+                {isSuperAdmin ? (
+                  <div className="border border-gray-200 rounded overflow-hidden">
+                    <div className="flex items-center px-4 py-3 border-b border-gray-100">
+                      <span className="text-xs font-medium text-gray-700">Host diagnostics</span>
                     </div>
-                    <span className={`text-[10px] font-medium px-2 py-0.5 rounded ${color}`}>{status}</span>
+                    <p className="p-4 text-[11px] text-gray-500">
+                      Platform infrastructure status is managed by your deployment. Check container health and env configuration — this UI does not invent service status.
+                    </p>
                   </div>
-                ))}
-              </div>
-            </div>
+                ) : null}
+              </>
+            ) : (
+              <p className="text-xs text-gray-500 p-4">You do not have permission to view integrations.</p>
+            )}
           </TabsContent>
 
           <TabsContent value="billing" className="space-y-3">
@@ -597,21 +618,31 @@ export default function SettingsPage() {
               <div className="flex items-center px-4 py-3 border-b border-gray-100">
                 <span className="text-xs font-medium text-gray-700 flex items-center gap-2">
                   <CreditCard className="h-4 w-4" />
-                  Billing Information
+                  Subscription
                 </span>
               </div>
               <div className="p-4 space-y-3">
-                <div className="rounded-md bg-blue-50 border border-blue-100 p-3">
-                  <p className="text-xs font-medium text-blue-800">Enterprise Plan</p>
-                  <p className="text-[11px] text-blue-600 mt-0.5">Unlimited users · All features · Priority support</p>
-                </div>
                 <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div><p className="text-gray-500">Billing Cycle</p><p className="font-medium mt-0.5">Annual</p></div>
-                  <div><p className="text-gray-500">Next Renewal</p><p className="font-medium mt-0.5">Contact admin</p></div>
-                  <div><p className="text-gray-500">Payment Method</p><p className="font-medium mt-0.5">Invoice</p></div>
-                  <div><p className="text-gray-500">Currency</p><p className="font-medium mt-0.5">{currency}</p></div>
+                  <div>
+                    <p className="text-gray-500">Plan</p>
+                    <p className="font-medium mt-0.5">{orgPlan || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Organisation</p>
+                    <p className="font-medium mt-0.5">{orgName || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Users</p>
+                    <p className="font-medium mt-0.5">{orgUserCount || "—"}</p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Currency</p>
+                    <p className="font-medium mt-0.5">{currency || "—"}</p>
+                  </div>
                 </div>
-                <p className="text-[11px] text-gray-400">To update billing details, contact your account manager.</p>
+                <p className="text-[11px] text-gray-400">
+                  Plan and billing changes are managed by your account administrator.
+                </p>
               </div>
             </div>
           </TabsContent>
@@ -625,6 +656,7 @@ export default function SettingsPage() {
           {canManageWorkflows && (
             <TabsContent value="workflows" className="space-y-3">
               <WorkflowSettingsPanel />
+              <OfficialDocumentsSettingsPanel />
               <DelegationSettingsPanel />
             </TabsContent>
           )}

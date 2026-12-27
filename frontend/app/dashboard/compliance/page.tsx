@@ -5,7 +5,9 @@ import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
 import { RequireAccess } from "@/components/require-role";
 import { poApi, vendorApi, rfqApi, auditApi, authApi, getVendorNameMap, getUserNameMap } from "@/lib/api";
-import { displayUserName, displayVendorName } from "@/lib/display";
+import { displayUserName, displayVendorName, formatPoRef } from "@/lib/display";
+import { formatMoney } from "@/lib/format";
+import { StatusChip } from "@/components/status-chip";
 import { useAuthStore } from "@/lib/auth-store";
 import Link from "next/link";
 import {
@@ -18,12 +20,7 @@ import {
 import { Input } from "@/components/ui/input";
 
 function poStatusChip(s: string) {
-  const l = s?.toLowerCase() || "";
-  const cls = (l.includes("approved") && !l.includes("pending")) ? "bg-emerald-100 text-emerald-700"
-    : l.includes("pending") ? "bg-amber-100 text-amber-700"
-    : l.includes("rejected") ? "bg-red-100 text-red-700"
-    : "bg-gray-100 text-gray-600";
-  return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>{s}</span>;
+  return <StatusChip status={s} />;
 }
 
 export default function AuditorDashboardPage() {
@@ -39,7 +36,11 @@ export default function AuditorDashboardPage() {
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [filteredLogs, setFilteredLogs] = useState<any[]>([]);
   const [auditSearch, setAuditSearch] = useState("");
+  const [auditActionFilter, setAuditActionFilter] = useState("");
+  const [auditEntityFilter, setAuditEntityFilter] = useState("");
+  const [userNameMap, setUserNameMap] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -49,15 +50,13 @@ export default function AuditorDashboardPage() {
       try {
         setLoading(true);
 
-        const [poList, vendorMap, rfqs, logs, userMap] = await Promise.all([
+        const [poList, vendorMap, rfqs, userMap] = await Promise.all([
           poApi.getAllList().catch(() => []),
           getVendorNameMap(),
           rfqApi.getAllList().catch(() => []),
-          auditApi.getAll().catch(() => []),
           getUserNameMap().catch(() => new Map<string, string>()),
         ]);
 
-        // ── Stats ──────────────────────────────────────────────────────────
         const vendors = await vendorApi.getAllList().catch(() => []);
         const verified = vendors.filter(
           (v: any) => v.verified || v.complianceStatus === "Verified"
@@ -78,8 +77,6 @@ export default function AuditorDashboardPage() {
           openRfqs,
         });
 
-        // ── Recent POs ─────────────────────────────────────────────────────
-        // PurchaseOrderResponse fields: poId, poNumber, vendorId, vendorName, totalAmount, status, issueDate
         setRecentPOs(
           [...poList]
             .sort(
@@ -92,9 +89,7 @@ export default function AuditorDashboardPage() {
               id: String(po.poId || po.id),
               poNumber:
                 po.poNumber ||
-                `PO-${String(po.poId || po.id).padStart(6, "0")}`,
-              // vendorName is already resolved by PurchaseOrderService via VendorClient
-              // Fall back to vendorMap (Map<vendorId, companyName>) if missing
+                formatPoRef(po.poId || po.id),
               vendorName: displayVendorName(po.vendorId, {
                 name: po.vendorName,
                 map: vendorMap,
@@ -106,8 +101,6 @@ export default function AuditorDashboardPage() {
             }))
         );
 
-        // ── Non-compliant vendors ──────────────────────────────────────────
-        // VendorResponse fields: vendorId, companyName, email, complianceStatus
         setNonCompliantVendors(
           vendors
             .filter(
@@ -122,7 +115,6 @@ export default function AuditorDashboardPage() {
             }))
         );
 
-        // ── User name map for audit log display ────────────────────────────
         const users = await authApi.getAllUsersList().catch(() => []);
         const uMap = new Map<string, string>(userMap);
         (users as any[]).forEach((u: any) => {
@@ -130,25 +122,7 @@ export default function AuditorDashboardPage() {
           const name = displayUserName(id, { fullName: u.fullName, email: u.email, unknown: "" });
           if (id && name) uMap.set(id, name);
         });
-
-        // ── Audit logs ─────────────────────────────────────────────────────
-        // AuditLogResponse fields: logId, actionType, entityAffected, timestamp,
-        //                          oldValue, newValue, userId (Long)
-        // 'logs' was already fetched in the Promise.all above — reuse it.
-        const normalised = (logs as any[]).slice(0, 100).map((l: any) => {
-          const uid = l.userId != null ? String(l.userId) : null;
-          return {
-            id: String(l.logId || l.id),
-            actionType: l.actionType || "UNKNOWN",
-            entityAffected: l.entityAffected || "--",
-            // Show fullName resolved from UserResponse.userId; "System" for null userId
-            performedBy: displayUserName(uid, { map: uMap }),
-            timestamp: l.timestamp || l.createdAt,
-            newValue: l.newValue || null,
-          };
-        });
-        setAuditLogs(normalised);
-        setFilteredLogs(normalised);
+        setUserNameMap(uMap);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load dashboard data.");
       } finally {
@@ -159,22 +133,42 @@ export default function AuditorDashboardPage() {
     load();
   }, [hasPermission]);
 
-  // ── Filter audit logs ────────────────────────────────────────────────────
   useEffect(() => {
-    if (!auditSearch.trim()) {
-      setFilteredLogs(auditLogs);
-      return;
-    }
-    const q = auditSearch.toLowerCase();
-    setFilteredLogs(
-      auditLogs.filter(
-        (l) =>
-          l.actionType?.toLowerCase().includes(q) ||
-          l.entityAffected?.toLowerCase().includes(q) ||
-          l.performedBy?.toLowerCase().includes(q)
-      )
-    );
-  }, [auditSearch, auditLogs]);
+    if (!hasPermission("audit:read")) return;
+
+    let cancelled = false;
+    const handle = window.setTimeout(async () => {
+      try {
+        setAuditLoading(true);
+        const logs = await auditApi.getAll({
+          actionType: auditActionFilter || undefined,
+          entityAffected: auditEntityFilter || undefined,
+          q: auditSearch || undefined,
+        }).catch(() => []);
+        if (cancelled) return;
+        const normalised = (logs as any[]).slice(0, 200).map((l: any) => {
+          const uid = l.userId != null ? String(l.userId) : null;
+          return {
+            id: String(l.logId || l.id),
+            actionType: l.actionType || "UNKNOWN",
+            entityAffected: l.entityAffected || "--",
+            performedBy: displayUserName(uid, { map: userNameMap }),
+            timestamp: l.timestamp || l.createdAt,
+            newValue: l.newValue || null,
+          };
+        });
+        setAuditLogs(normalised);
+        setFilteredLogs(normalised);
+      } finally {
+        if (!cancelled) setAuditLoading(false);
+      }
+    }, auditSearch ? 300 : 0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [hasPermission, auditActionFilter, auditEntityFilter, auditSearch, userNameMap]);
 
   // ── Export ───────────────────────────────────────────────────────────────
   function exportAuditLogs() {
@@ -300,7 +294,7 @@ export default function AuditorDashboardPage() {
                             {po.vendorName}
                           </TableCell>
                           <TableCell className="text-xs font-medium py-2">
-                            ${po.totalAmount.toLocaleString()}
+                            {formatMoney(po.totalAmount)}
                           </TableCell>
                           <TableCell className="py-2">
                             {poStatusChip(po.status)}
@@ -405,6 +399,20 @@ export default function AuditorDashboardPage() {
                 </span>
               </p>
               <div className="flex items-center gap-2">
+                <Input
+                  type="text"
+                  placeholder="Action type"
+                  value={auditActionFilter}
+                  onChange={(e) => setAuditActionFilter(e.target.value)}
+                  className="w-[120px] h-7 text-xs border-gray-200"
+                />
+                <Input
+                  type="text"
+                  placeholder="Entity"
+                  value={auditEntityFilter}
+                  onChange={(e) => setAuditEntityFilter(e.target.value)}
+                  className="w-[120px] h-7 text-xs border-gray-200"
+                />
                 <div className="relative">
                   <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
                   <Input
@@ -428,14 +436,14 @@ export default function AuditorDashboardPage() {
               </div>
             </div>
             <div>
-              {loading ? (
+              {loading || auditLoading ? (
                 <div className="flex items-center justify-center py-8">
                   <Loader2 className="h-5 w-5 animate-spin text-gray-400" />
                 </div>
               ) : filteredLogs.length === 0 ? (
                 <div className="text-center py-8 text-gray-500 text-xs">
-                  {auditSearch
-                    ? "No logs match your search."
+                  {auditSearch || auditActionFilter || auditEntityFilter
+                    ? "No logs match your filters."
                     : "No audit logs available."}
                 </div>
               ) : (

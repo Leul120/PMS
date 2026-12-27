@@ -20,6 +20,11 @@ public interface BidRepository extends JpaRepository<Bid, Long> {
     List<Bid> findByRfqIdOrderByTotalScoreDesc(Long rfqId);
     List<Bid> findByVendorIdInAndStatus(Set<Long> vendorIds, String status);
 
+    List<Bid> findByRfqIdAndVendorIdAndStatusNotInOrderBySubmittedAtDesc(
+        Long rfqId, Long vendorId, List<String> statuses);
+
+    List<Bid> findByRfqIdAndStatusNotInOrderByBidAmountAsc(Long rfqId, List<String> statuses);
+
     /** Returns a map of rfqId → bid count for all given rfqIds in a single query — eliminates N+1. */
     @Query("SELECT b.rfqId AS rfqId, COUNT(b) AS bidCount FROM Bid b WHERE b.rfqId IN :rfqIds GROUP BY b.rfqId")
     List<Map<String, Object>> countBidsByRfqIds(@Param("rfqIds") List<Long> rfqIds);
@@ -37,4 +42,9 @@ public interface BidRepository extends JpaRepository<Bid, Long> {
     @Modifying
     @Query("UPDATE Bid b SET b.status = 'Rejected' WHERE b.rfqId = :rfqId AND b.bidId <> :awardedBidId")
     int rejectOtherBids(@Param("rfqId") Long rfqId, @Param("awardedBidId") Long awardedBidId);
+
+    @Modifying(clearAutomatically = true)
+    @Query("UPDATE Bid b SET b.status = 'Withdrawn' WHERE b.rfqId = :rfqId AND b.vendorId = :vendorId "
+        + "AND b.status NOT IN ('Withdrawn', 'Rejected', 'Awarded')")
+    int withdrawActiveBids(@Param("rfqId") Long rfqId, @Param("vendorId") Long vendorId);
 }

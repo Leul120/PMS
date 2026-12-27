@@ -1,6 +1,7 @@
 package com.procurement.rfqbiddingservice;
 
 import com.procurement.rfqbiddingservice.infrastructure.client.ServiceProperties;
+import com.aisynapse.sdk.annotation.EnableSynapse;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
@@ -15,6 +16,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @EnableRetry
 @EnableConfigurationProperties(ServiceProperties.class)
+@EnableSynapse
 @EnableJpaRepositories(basePackages = "com.procurement.rfqbiddingservice.repository")
 public class RFQBiddingServiceApplication {
     public static void main(String[] args) {

@@ -23,4 +23,7 @@ public class PurchaseOrderLineResponse {
     private String category;
     private Integer lineNumber;
     private Long inventoryItemId;
+    private Integer remainingReceiptQuantity;
+    private BigDecimal lineTotal;
+    private BigDecimal remainingReceiptValue;
 }

@@ -23,7 +23,7 @@ public class ApprovalWorkflowDefinition {
     @Column(nullable = false)
     private Long tenantId;
 
-    /** REQUISITION | PURCHASE_ORDER | INVENTORY_ADJUSTMENT */
+    /** Tenant-defined business document type, for example REQUISITION or TENDER_AWARD. */
     @Column(nullable = false, length = 64)
     private String entityType;
 
@@ -32,15 +32,11 @@ public class ApprovalWorkflowDefinition {
 
     private boolean active = true;
 
-    /** Amounts below this auto-approve (no workflow). */
+    /** Amounts below this auto-approve. Null means every amount follows the configured steps. */
     private BigDecimal autoApproveBelowAmount;
 
-    /**
-     * SEQUENTIAL = multi-level chain (each step must approve in order).
-     * TIER = single approval by the highest matching amount step.
-     */
     @Column(nullable = false, length = 20)
-    private String approvalMode = "TIER";
+    private String approvalMode;
 
     /** Hours after pending before a reminder is emitted (null = off). */
     private Integer remindAfterHours;

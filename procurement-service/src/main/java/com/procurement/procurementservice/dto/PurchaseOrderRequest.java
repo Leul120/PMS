@@ -29,6 +29,8 @@ public class PurchaseOrderRequest {
 
     private Long requisitionId;
 
+    private String department;
+
     private String costCenter;
 
     private String glAccount;

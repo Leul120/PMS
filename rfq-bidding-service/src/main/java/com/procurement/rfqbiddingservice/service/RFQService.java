@@ -3,6 +3,7 @@ package com.procurement.rfqbiddingservice.service;
 import com.procurement.rfqbiddingservice.domain.SourcingType;
 import com.procurement.rfqbiddingservice.dto.*;
 import com.procurement.rfqbiddingservice.entity.Bid;
+import com.procurement.rfqbiddingservice.entity.BidRound;
 import com.procurement.rfqbiddingservice.entity.RFQ;
 import com.procurement.rfqbiddingservice.event.BidSubmittedEvent;
 import com.procurement.rfqbiddingservice.event.RFQPublishedEvent;
@@ -10,6 +11,7 @@ import com.procurement.rfqbiddingservice.infrastructure.client.CategoryClient;
 import com.procurement.rfqbiddingservice.infrastructure.client.ScoringClient;
 import com.procurement.rfqbiddingservice.infrastructure.client.VendorClient;
 import com.procurement.rfqbiddingservice.repository.BidRepository;
+import com.procurement.rfqbiddingservice.repository.BidRoundRepository;
 import com.procurement.rfqbiddingservice.repository.RFQRepository;
 import com.procurement.rfqbiddingservice.repository.RFQSpecifications;
 import com.procurement.rfqbiddingservice.tenant.TenantContext;
@@ -50,6 +52,7 @@ public class RFQService {
     
     private final RFQRepository rfqRepository;
     private final BidRepository bidRepository;
+    private final BidRoundRepository bidRoundRepository;
     private final OutboxService outboxService;
     private final VendorClient vendorClient;
     private final CategoryClient categoryClient;
@@ -77,8 +80,15 @@ public class RFQService {
         rfq.setExpectedQuantity(request.getExpectedQuantity());
         rfq.setRequisitionId(request.getRequisitionId());
         rfq.setSourcingType(SourcingType.normalize(request.getSourcingType()));
+        boolean sealed = Boolean.TRUE.equals(request.getSealedBidding())
+            && SourcingType.isAuction(rfq.getSourcingType());
+        rfq.setSealedBidding(sealed);
         
         RFQ savedRFQ = rfqRepository.save(rfq);
+
+        if (SourcingType.isAuction(savedRFQ.getSourcingType())) {
+            openAuctionRound(savedRFQ, 1, savedRFQ.getDeadline());
+        }
 
         // Collect emails of active vendors matching this RFQ's category for email notifications
         List<String> vendorEmails = resolveVendorEmailsForRFQ(tenantId, savedRFQ.getCategoryId());
@@ -86,6 +96,7 @@ public class RFQService {
         RFQPublishedEvent event = RFQPublishedEvent.builder()
             .tenantId(tenantId)
             .rfqId(savedRFQ.getRfqId())
+            .requisitionId(savedRFQ.getRequisitionId())
             .title(savedRFQ.getTitle())
             .deadline(savedRFQ.getDeadline())
             .estimatedValue(savedRFQ.getEstimatedValue())
@@ -225,6 +236,9 @@ public class RFQService {
         if (request.getSourcingType() != null) {
             rfq.setSourcingType(SourcingType.normalize(request.getSourcingType()));
         }
+        if (request.getSealedBidding() != null && SourcingType.isAuction(rfq.getSourcingType())) {
+            rfq.setSealedBidding(Boolean.TRUE.equals(request.getSealedBidding()));
+        }
         
         RFQ updatedRFQ = rfqRepository.save(rfq);
         log.info("RFQ updated: {}", rfqId);
@@ -240,10 +254,62 @@ public class RFQService {
 
         rfq.setStatus("Closed");
         RFQ closedRFQ = rfqRepository.save(rfq);
-        log.info("RFQ closed: {}", rfqId);
+        bidRoundRepository.closeOpenRounds(rfqId);
+        log.info("RFQ closed: {} (sealed prices revealed)", rfqId);
 
         int bidCount = bidRepository.findByRfqId(rfqId).size();
         return mapToRFQResponse(closedRFQ, bidCount);
+    }
+
+    /**
+     * Close the current auction round (if any) and open the next one.
+     * Re-opens a Closed RFQ so vendors can bid again. Does not award.
+     */
+    @Transactional
+    public RFQResponse openNextAuctionRound(Long rfqId, OpenAuctionRoundRequest request) {
+        RFQ rfq = rfqRepository.findById(rfqId)
+            .orElseThrow(() -> new RuntimeException("RFQ not found"));
+        if (!SourcingType.isAuction(rfq.getSourcingType())) {
+            throw new RuntimeException("Only AUCTION sourcing events support multi-round bidding");
+        }
+        if ("Awarded".equals(rfq.getStatus()) || "Cancelled".equals(rfq.getStatus())) {
+            throw new RuntimeException("Cannot open a new round on an " + rfq.getStatus() + " RFQ");
+        }
+
+        bidRoundRepository.closeOpenRounds(rfqId);
+        int nextNumber = bidRoundRepository.findFirstByRfqIdOrderByRoundNumberDesc(rfqId)
+            .map(r -> (r.getRoundNumber() != null ? r.getRoundNumber() : 0) + 1)
+            .orElse(1);
+
+        LocalDateTime closesAt = request != null && request.getClosesAt() != null
+            ? request.getClosesAt()
+            : (rfq.getDeadline() != null && rfq.getDeadline().isAfter(LocalDateTime.now())
+                ? rfq.getDeadline()
+                : LocalDateTime.now().plusDays(7));
+        if (!closesAt.isAfter(LocalDateTime.now())) {
+            throw new RuntimeException("New round closesAt must be in the future");
+        }
+
+        if (request != null && request.getSealedBidding() != null) {
+            rfq.setSealedBidding(Boolean.TRUE.equals(request.getSealedBidding()));
+        }
+        rfq.setDeadline(closesAt);
+        rfq.setStatus("Open");
+        rfq = rfqRepository.save(rfq);
+        openAuctionRound(rfq, nextNumber, closesAt);
+
+        Map<String, Object> event = new java.util.HashMap<>();
+        event.put("tenantId", rfq.getTenantId());
+        event.put("rfqId", rfq.getRfqId());
+        event.put("roundNumber", nextNumber);
+        event.put("closesAt", closesAt.toString());
+        event.put("sealedBidding", Boolean.TRUE.equals(rfq.getSealedBidding()));
+        event.put("occurredAt", LocalDateTime.now().toString());
+        outboxService.enqueue("rfq.round.opened", String.valueOf(rfqId), event);
+
+        log.info("Opened auction round {} for RFQ {} (sealed={})", nextNumber, rfqId, rfq.getSealedBidding());
+        int bidCount = bidRepository.findByRfqId(rfqId).size();
+        return mapToRFQResponse(rfq, bidCount);
     }
 
     @Transactional
@@ -260,6 +326,7 @@ public class RFQService {
 
         rfq.setStatus("Cancelled");
         RFQ cancelled = rfqRepository.save(rfq);
+        bidRoundRepository.closeOpenRounds(rfqId);
         log.info("RFQ cancelled: {}", rfqId);
 
         int bidCount = bidRepository.findByRfqId(rfqId).size();
@@ -344,6 +411,26 @@ public class RFQService {
             }
         }
 
+        BidRound activeRound = null;
+        int revision = 1;
+        if (SourcingType.isAuction(rfq.getSourcingType())) {
+            activeRound = requireOpenAuctionRound(rfq);
+            List<String> inactive = List.of(BidStatus.WITHDRAWN, BidStatus.REJECTED, BidStatus.AWARDED);
+            List<Bid> prior = bidRepository.findByRfqIdAndVendorIdAndStatusNotInOrderBySubmittedAtDesc(
+                request.getRfqId(), resolvedVendorId, inactive);
+            if (!prior.isEmpty()) {
+                Bid current = prior.get(0);
+                if (request.getBidAmount() == null
+                        || request.getBidAmount().compareTo(current.getBidAmount()) >= 0) {
+                    throw new RuntimeException(
+                        "Auction revise must be strictly lower than your current bid of "
+                            + current.getBidAmount());
+                }
+                bidRepository.withdrawActiveBids(request.getRfqId(), resolvedVendorId);
+                revision = (current.getRevisionNumber() != null ? current.getRevisionNumber() : 1) + 1;
+            }
+        }
+
         Bid bid = new Bid();
         bid.setTenantId(rfq.getTenantId()); // use buyer's tenantId so buyer can query this bid
         bid.setRfqId(request.getRfqId());
@@ -353,7 +440,13 @@ public class RFQService {
         bid.setSubmittedAt(LocalDateTime.now());
         bid.setProposalText(request.getProposalText());
         bid.setDeliveryDays(request.getDeliveryDays());
-        
+        if (activeRound != null) {
+            bid.setRoundId(activeRound.getRoundId());
+            bid.setRevisionNumber(revision);
+        } else {
+            bid.setRevisionNumber(1);
+        }
+
         Bid savedBid = bidRepository.save(bid);
         
         String vendorName = null;
@@ -382,8 +475,10 @@ public class RFQService {
     
     @Transactional(readOnly = true)
     public List<BidResponse> getBidsByRFQ(Long rfqId) {
+        RFQ rfq = rfqRepository.findById(rfqId).orElse(null);
+        boolean seal = pricesSealed(rfq);
         return bidRepository.findByRfqId(rfqId).stream()
-            .map(this::mapToBidResponse)
+            .map(b -> mapToBidResponse(b, seal))
             .collect(Collectors.toList());
     }
 
@@ -400,12 +495,10 @@ public class RFQService {
             log.warn("Could not resolve vendorId for bid visibility check, userId {}: {}", userId, e.getMessage());
         }
         if (vendorId == null) return List.of();
-        final Long fVendorId = vendorId;
-        // Use the cross-tenant vendor lookup so the filter does not block bids stored
-        // under the buyer's tenantId (which differs from the vendor's tenantId).
+        // Vendor always sees own amounts even while sealed.
         return bidRepository.findByVendorIdAllTenants(vendorId).stream()
             .filter(b -> rfqId.equals(b.getRfqId()))
-            .map(this::mapToBidResponse)
+            .map(b -> mapToBidResponse(b, false))
             .collect(Collectors.toList());
     }
 
@@ -507,8 +600,49 @@ public class RFQService {
     @Transactional(readOnly = true)
     public List<BidResponse> getRankedBids(Long rfqId) {
         return bidRepository.findByRfqIdOrderByTotalScoreDesc(rfqId).stream()
+            .filter(b -> !BidStatus.WITHDRAWN.equals(b.getStatus()))
             .map(this::mapToBidResponse)
             .collect(Collectors.toList());
+    }
+
+    /**
+     * Reverse-auction leaderboard: lowest current (non-withdrawn) bid first.
+     * One row per vendor — latest active revision only.
+     * When sealed and still Open, amounts (and ranks) are redacted.
+     */
+    @Transactional(readOnly = true)
+    public List<BidResponse> getRankedBidsByPrice(Long rfqId) {
+        RFQ rfq = rfqRepository.findById(rfqId)
+            .orElseThrow(() -> new RuntimeException("RFQ not found: " + rfqId));
+        boolean seal = pricesSealed(rfq);
+
+        List<String> inactive = List.of(BidStatus.WITHDRAWN, BidStatus.REJECTED);
+        List<Bid> candidates = bidRepository.findByRfqIdAndStatusNotInOrderByBidAmountAsc(rfqId, inactive);
+        java.util.LinkedHashMap<Long, Bid> byVendor = new java.util.LinkedHashMap<>();
+        for (Bid b : candidates) {
+            if (b.getVendorId() == null) continue;
+            byVendor.putIfAbsent(b.getVendorId(), b);
+        }
+        List<BidResponse> ranked = new java.util.ArrayList<>();
+        int rank = 1;
+        for (Bid b : byVendor.values()) {
+            BidResponse resp = mapToBidResponse(b, seal);
+            if (!seal) {
+                resp.setPriceRank(rank++);
+            } else {
+                resp.setPriceRank(null);
+            }
+            ranked.add(resp);
+        }
+        return ranked;
+    }
+
+    @Transactional(readOnly = true)
+    public BidRoundResponse getCurrentRound(Long rfqId) {
+        return bidRoundRepository.findFirstByRfqIdAndStatusOrderByRoundNumberDesc(rfqId, "OPEN")
+            .or(() -> bidRoundRepository.findFirstByRfqIdOrderByRoundNumberDesc(rfqId))
+            .map(this::mapToRoundResponse)
+            .orElse(null);
     }
 
     @Retryable(
@@ -543,6 +677,7 @@ public class RFQService {
 
         parent.setStatus("Awarded");
         rfqRepository.save(parent);
+        bidRoundRepository.closeOpenRounds(bid.getRfqId());
 
         // Single bulk UPDATE instead of N individual saves
         bidRepository.rejectOtherBids(bid.getRfqId(), bidId);
@@ -559,8 +694,60 @@ public class RFQService {
         for (RFQ rfq : expiredRFQs) {
             rfq.setStatus("Closed");
             rfqRepository.save(rfq);
+            bidRoundRepository.closeOpenRounds(rfq.getRfqId());
             log.info("RFQ auto-closed due to deadline: {}", rfq.getRfqId());
         }
+    }
+
+    private BidRound openAuctionRound(RFQ rfq, int roundNumber, LocalDateTime closesAt) {
+        BidRound round = new BidRound();
+        round.setTenantId(rfq.getTenantId());
+        round.setRfqId(rfq.getRfqId());
+        round.setRoundNumber(roundNumber);
+        round.setOpensAt(LocalDateTime.now());
+        round.setClosesAt(closesAt != null ? closesAt
+            : (rfq.getDeadline() != null ? rfq.getDeadline() : LocalDateTime.now().plusDays(7)));
+        round.setStatus("OPEN");
+        BidRound saved = bidRoundRepository.save(round);
+        log.info("Opened auction round {} for RFQ {}", roundNumber, rfq.getRfqId());
+        return saved;
+    }
+
+    private boolean pricesSealed(RFQ rfq) {
+        if (rfq == null) return false;
+        if (!SourcingType.isAuction(rfq.getSourcingType())) return false;
+        if (!Boolean.TRUE.equals(rfq.getSealedBidding())) return false;
+        return "Open".equalsIgnoreCase(rfq.getStatus());
+    }
+
+    private BidRound requireOpenAuctionRound(RFQ rfq) {
+        BidRound round = bidRoundRepository
+            .findFirstByRfqIdAndStatusOrderByRoundNumberDesc(rfq.getRfqId(), "OPEN")
+            .orElse(null);
+        if (round == null) {
+            throw new RuntimeException("No open auction round for this RFQ");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (now.isBefore(round.getOpensAt())) {
+            throw new RuntimeException("Auction round has not opened yet");
+        }
+        if (now.isAfter(round.getClosesAt())) {
+            round.setStatus("CLOSED");
+            bidRoundRepository.save(round);
+            throw new RuntimeException("Auction round has closed");
+        }
+        return round;
+    }
+
+    private BidRoundResponse mapToRoundResponse(BidRound round) {
+        return BidRoundResponse.builder()
+            .roundId(round.getRoundId())
+            .rfqId(round.getRfqId())
+            .roundNumber(round.getRoundNumber())
+            .opensAt(round.getOpensAt())
+            .closesAt(round.getClosesAt())
+            .status(round.getStatus())
+            .build();
     }
     
     /** Looks up emails of ACTIVE vendors for the given tenant, optionally filtered by category. */
@@ -597,6 +784,10 @@ public class RFQService {
     private RFQResponse mapToRFQResponse(RFQ rfq, int bidCount) {
         String rfqNumber = "RFQ-" + String.format("%06d", rfq.getRfqId());
         String categoryName = categoryClient.getCategoryName(rfq.getCategoryId());
+        BidRoundResponse currentRound = null;
+        if (SourcingType.isAuction(rfq.getSourcingType())) {
+            currentRound = getCurrentRound(rfq.getRfqId());
+        }
         return RFQResponse.builder()
             .rfqId(rfq.getRfqId())
             .id(rfq.getRfqId())
@@ -616,10 +807,16 @@ public class RFQService {
             .bidCount(bidCount)
             .requisitionId(rfq.getRequisitionId())
             .sourcingType(rfq.getSourcingType() != null ? rfq.getSourcingType() : SourcingType.RFQ)
+            .sealedBidding(Boolean.TRUE.equals(rfq.getSealedBidding()))
+            .currentRound(currentRound)
             .build();
     }
     
     private BidResponse mapToBidResponse(Bid bid) {
+        return mapToBidResponse(bid, false);
+    }
+
+    private BidResponse mapToBidResponse(Bid bid, boolean sealAmount) {
         String deliveryTime = bid.getDeliveryDays() != null ? bid.getDeliveryDays() + " days" : null;
         int scoreInt = bid.getTotalScore() != null ? bid.getTotalScore().intValue() : 0;
         String vendorName = vendorClient.getVendorName(bid.getVendorId());
@@ -629,15 +826,18 @@ public class RFQService {
             .rfqId(bid.getRfqId())
             .vendorId(bid.getVendorId())
             .vendorName(vendorName)
-            .bidAmount(bid.getBidAmount())
+            .bidAmount(sealAmount ? null : bid.getBidAmount())
             .status(bid.getStatus())
             .submittedAt(bid.getSubmittedAt())
             .proposalText(bid.getProposalText())
             .deliveryDays(bid.getDeliveryDays())
             .deliveryTime(deliveryTime)
-            .qualityScore(bid.getQualityScore())
-            .totalScore(bid.getTotalScore())
-            .score(scoreInt)
+            .qualityScore(sealAmount ? null : bid.getQualityScore())
+            .totalScore(sealAmount ? null : bid.getTotalScore())
+            .score(sealAmount ? null : scoreInt)
+            .roundId(bid.getRoundId())
+            .revisionNumber(bid.getRevisionNumber())
+            .amountSealed(sealAmount)
             .build();
     }
 }

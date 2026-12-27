@@ -36,7 +36,8 @@ public class GlobalExceptionHandler {
         } else if (msg.contains("already exists") || msg.contains("duplicate")) {
             status = HttpStatus.CONFLICT; error = "Conflict";
         } else if (msg.contains("not open") || msg.contains("deadline") || msg.contains("cannot")
-                || msg.contains("insufficient") || msg.contains("not pending")) {
+                || msg.contains("insufficient") || msg.contains("not pending")
+                || msg.contains("not awaiting") || msg.contains("assigned to another")) {
             status = HttpStatus.UNPROCESSABLE_ENTITY; error = "Unprocessable Entity";
         } else {
             status = HttpStatus.BAD_REQUEST; error = "Bad Request";

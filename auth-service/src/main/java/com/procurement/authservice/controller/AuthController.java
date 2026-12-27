@@ -120,8 +120,11 @@ public class AuthController {
     }
     
     @GetMapping("/audit-logs")
-    public ResponseEntity<List<AuditLogResponse>> getAuditLogs() {
-        return ResponseEntity.ok(auditLogService.getAllAuditLogs());
+    public ResponseEntity<List<AuditLogResponse>> getAuditLogs(
+            @RequestParam(required = false) String actionType,
+            @RequestParam(required = false) String entityAffected,
+            @RequestParam(required = false) String q) {
+        return ResponseEntity.ok(auditLogService.searchAuditLogs(actionType, entityAffected, q));
     }
     
     @PostMapping("/users/{userId}/unlock")

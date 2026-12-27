@@ -439,6 +439,7 @@ public class RequisitionService {
             : Map.of();
 
         List<RequisitionSplitResponse.SplitLineResult> results = new ArrayList<>();
+        List<Long> allocationIds = new ArrayList<>();
         int totalQty = 0;
         BigDecimal estimated = BigDecimal.ZERO;
         Long tenantId = TenantContext.requireCurrentTenant();
@@ -465,7 +466,8 @@ public class RequisitionService {
             alloc.setQuantityAllocated(line.getQuantity());
             alloc.setAllocatedBy(userId);
             alloc.setAllocatedAt(LocalDateTime.now());
-            allocationRepository.save(alloc);
+            alloc = allocationRepository.save(alloc);
+            allocationIds.add(alloc.getId());
 
             totalQty += line.getQuantity();
             if (item.getEstimatedUnitPrice() != null) {
@@ -473,6 +475,7 @@ public class RequisitionService {
                     .multiply(BigDecimal.valueOf(line.getQuantity())));
             }
             results.add(RequisitionSplitResponse.SplitLineResult.builder()
+                .allocationId(alloc.getId())
                 .itemId(item.getItemId())
                 .itemCode(item.getItemCode())
                 .itemName(item.getItemName())
@@ -490,16 +493,100 @@ public class RequisitionService {
             "allocatedBy", userId,
             "rfqId", request.getRfqId() != null ? request.getRfqId() : 0L,
             "totalQuantity", totalQty,
-            "lineCount", results.size()
+            "lineCount", results.size(),
+            "allocationIds", allocationIds
         ));
 
         return RequisitionSplitResponse.builder()
             .requisitionId(requisitionId)
             .requisitionNumber(requisition.getRequisitionNumber())
             .rfqId(request.getRfqId())
+            .allocationIds(allocationIds)
             .items(results)
             .totalQuantityAllocated(totalQty)
             .estimatedValue(estimated)
+            .build();
+    }
+
+    /**
+     * Link split allocations to an RFQ/RFI created after allocate-then-create.
+     */
+    @Transactional
+    @DistributedLock(key = "'pr:split:' + #requisitionId", waitTime = 5, leaseTime = 30)
+    public List<RequisitionAllocationResponse> linkAllocationsToRfq(
+            Long requisitionId, LinkRfqAllocationsRequest request, Long userId) {
+        PurchaseRequisition requisition = requisitionRepository.findById(requisitionId)
+            .orElseThrow(() -> new RuntimeException("Requisition not found: " + requisitionId));
+        if (!RequisitionStatus.APPROVED.equals(requisition.getStatus())
+            && !RequisitionStatus.CONVERTED_TO_PO.equals(requisition.getStatus())) {
+            throw new RuntimeException("Requisition must be APPROVED to link sourcing events (status="
+                + requisition.getStatus() + ")");
+        }
+        if (request.getRfqId() == null) {
+            throw new RuntimeException("rfqId is required");
+        }
+
+        List<RequisitionItemAllocation> targets;
+        if (request.getAllocationIds() != null && !request.getAllocationIds().isEmpty()) {
+            targets = allocationRepository.findByIdInAndRequisitionId(request.getAllocationIds(), requisitionId);
+            if (targets.size() != request.getAllocationIds().size()) {
+                throw new RuntimeException("One or more allocation ids do not belong to this requisition");
+            }
+        } else {
+            targets = allocationRepository.findByRequisitionIdOrderByAllocatedAtDesc(requisitionId).stream()
+                .filter(a -> a.getRfqId() == null)
+                .collect(Collectors.toList());
+        }
+        if (targets.isEmpty()) {
+            throw new RuntimeException("No allocations to link for requisition " + requisitionId);
+        }
+
+        for (RequisitionItemAllocation alloc : targets) {
+            if (alloc.getRfqId() != null && !alloc.getRfqId().equals(request.getRfqId())) {
+                throw new RuntimeException("Allocation " + alloc.getId()
+                    + " is already linked to RFQ " + alloc.getRfqId());
+            }
+            alloc.setRfqId(request.getRfqId());
+        }
+        allocationRepository.saveAll(targets);
+
+        publishRequisitionEvent("pr.split.linked", requisition, Map.of(
+            "linkedBy", userId,
+            "rfqId", request.getRfqId(),
+            "allocationIds", targets.stream().map(RequisitionItemAllocation::getId).collect(Collectors.toList()),
+            "lineCount", targets.size()
+        ));
+
+        Map<Long, RequisitionItem> itemsById = requisition.getItems() != null
+            ? requisition.getItems().stream().collect(Collectors.toMap(RequisitionItem::getItemId, i -> i))
+            : Map.of();
+        return targets.stream().map(a -> toAllocationResponse(a, itemsById.get(a.getRequisitionItemId())))
+            .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<RequisitionAllocationResponse> listAllocations(Long requisitionId) {
+        PurchaseRequisition requisition = requisitionRepository.findById(requisitionId)
+            .orElseThrow(() -> new RuntimeException("Requisition not found: " + requisitionId));
+        Map<Long, RequisitionItem> itemsById = requisition.getItems() != null
+            ? requisition.getItems().stream().collect(Collectors.toMap(RequisitionItem::getItemId, i -> i))
+            : Map.of();
+        return allocationRepository.findByRequisitionIdOrderByAllocatedAtDesc(requisitionId).stream()
+            .map(a -> toAllocationResponse(a, itemsById.get(a.getRequisitionItemId())))
+            .collect(Collectors.toList());
+    }
+
+    private RequisitionAllocationResponse toAllocationResponse(RequisitionItemAllocation alloc, RequisitionItem item) {
+        return RequisitionAllocationResponse.builder()
+            .allocationId(alloc.getId())
+            .requisitionId(alloc.getRequisitionId())
+            .requisitionItemId(alloc.getRequisitionItemId())
+            .rfqId(alloc.getRfqId())
+            .quantityAllocated(alloc.getQuantityAllocated())
+            .allocatedBy(alloc.getAllocatedBy())
+            .allocatedAt(alloc.getAllocatedAt())
+            .itemCode(item != null ? item.getItemCode() : null)
+            .itemName(item != null ? item.getItemName() : null)
             .build();
     }
 

@@ -13,5 +13,6 @@ public interface DisputeRepository extends JpaRepository<Dispute, Long> {
     List<Dispute> findByStatus(String status);
     List<Dispute> findByPoId(Long poId);
     List<Dispute> findByRaisedBy(Long raisedBy);
+    List<Dispute> findByInvoiceIdOrderByRaisedAtDesc(Long invoiceId);
     Page<Dispute> findAll(Pageable pageable);
 }

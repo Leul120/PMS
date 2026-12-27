@@ -1,5 +1,6 @@
 package com.procurement.notificationservice;
 
+import com.aisynapse.sdk.annotation.EnableSynapse;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
@@ -12,6 +13,7 @@ import org.springframework.retry.annotation.EnableRetry;
 @EnableAspectJAutoProxy
 @EnableRetry
 @EnableKafka
+@EnableSynapse
 @EnableJpaRepositories(basePackages = "com.procurement.notificationservice.repository")
 public class NotificationServiceApplication {
     public static void main(String[] args) {

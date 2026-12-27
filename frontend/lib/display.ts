@@ -29,6 +29,11 @@ export function formatDelRef(id: string | number | null | undefined): string {
   return `DEL-${String(id).padStart(6, "0")}`;
 }
 
+export function formatBidRef(id: string | number | null | undefined): string {
+  if (id == null || id === "") return "—";
+  return `BID-${String(id).padStart(4, "0")}`;
+}
+
 /** Resolve vendor for display — never shows "Vendor #123". */
 export function displayVendorName(
   vendorId: string | number | null | undefined,

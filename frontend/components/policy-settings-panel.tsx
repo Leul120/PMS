@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { policyApi, type PolicyRuleDto, type PolicyRuleRequest } from "@/lib/api";
+import { formatMoney } from "@/lib/format";
 import { useAuthStore } from "@/lib/auth-store";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -69,9 +70,9 @@ function emptyForm(): PolicyRuleRequest {
   };
 }
 
-function formatMoney(n: number | undefined) {
+function moneyLabel(n: number | undefined) {
   if (n == null) return "—";
-  return `$${Number(n).toLocaleString()}`;
+  return formatMoney(n);
 }
 
 export function PolicySettingsPanel() {
@@ -244,7 +245,7 @@ export function PolicySettingsPanel() {
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-gray-500">
                   {(rule.matchAmountMin != null || rule.matchAmountMax != null) && (
-                    <span>Amount: {formatMoney(rule.matchAmountMin)} – {formatMoney(rule.matchAmountMax)}</span>
+                    <span>Amount: {moneyLabel(rule.matchAmountMin)} – {moneyLabel(rule.matchAmountMax)}</span>
                   )}
                   {rule.matchCategory && <span>Category: {rule.matchCategory}</span>}
                   {rule.matchDepartment && <span>Department: {rule.matchDepartment}</span>}

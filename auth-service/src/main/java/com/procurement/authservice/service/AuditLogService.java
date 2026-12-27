@@ -44,15 +44,39 @@ public class AuditLogService {
     @Cacheable(value = "auditLogs", key = "'all'", sync = true)
     @Transactional(readOnly = true)
     public List<AuditLogResponse> getAllAuditLogs() {
+        return searchAuditLogs(null, null, null);
+    }
+
+    /**
+     * Filtered audit trail. Blank filters fall back to the recent top-100 list.
+     * Results are capped at 200 rows.
+     */
+    @Transactional(readOnly = true)
+    public List<AuditLogResponse> searchAuditLogs(String actionType, String entityAffected, String q) {
         Long tenantId = TenantContext.getCurrentTenant();
-        if (tenantId != null) {
-            return auditLogRepository.findTop100ByTenantIdOrderByTimestampDesc(tenantId)
+        String action = blankToNull(actionType);
+        String entity = blankToNull(entityAffected);
+        String query = blankToNull(q);
+
+        if (action == null && entity == null && query == null) {
+            if (tenantId != null) {
+                return auditLogRepository.findTop100ByTenantIdOrderByTimestampDesc(tenantId)
+                    .stream().map(this::mapToResponse).collect(Collectors.toList());
+            }
+            return auditLogRepository.findTop100ByOrderByTimestampDesc()
                 .stream().map(this::mapToResponse).collect(Collectors.toList());
         }
-        return auditLogRepository.findTop100ByOrderByTimestampDesc()
-            .stream()
+
+        return auditLogRepository.search(tenantId, action, entity, query).stream()
+            .limit(200)
             .map(this::mapToResponse)
             .collect(Collectors.toList());
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Cacheable(value = "auditLogs", key = "'user:' + #userId", sync = true)

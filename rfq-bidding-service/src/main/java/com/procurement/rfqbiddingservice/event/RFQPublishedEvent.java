@@ -16,6 +16,7 @@ import java.util.List;
 public class RFQPublishedEvent {
     private Long tenantId;
     private Long rfqId;
+    private Long requisitionId;
     private String title;
     private LocalDateTime deadline;
     private BigDecimal estimatedValue;

@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { RequireAccess } from "@/components/require-role";
 import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import { rfqApi, bidApi, poApi, deliveryApi, vendorApi } from "@/lib/api";
+import { formatMoney } from "@/lib/format";
+import { formatBidRef, formatRfqRef } from "@/lib/display";
+import { StatusChip } from "@/components/status-chip";
 import Link from "next/link";
 import {
   Loader2, Truck, Gavel, Package, Building2, Receipt, Star,
@@ -127,7 +130,7 @@ export default function VendorDashboardPage() {
             id: String(bid.bidId || bid.id),
             rfqTitle:
               rfqTitleMap.get(String(bid.rfqId || "")) ||
-              (bid.rfqId ? `RFQ-${String(bid.rfqId).padStart(6, "0")}` : "--"),
+              (bid.rfqId ? formatRfqRef(bid.rfqId) : "--"),
             deliveryTime:
               bid.deliveryTime || (bid.deliveryDays ? `${bid.deliveryDays} days` : "--"),
           }))
@@ -279,30 +282,17 @@ export default function VendorDashboardPage() {
                       recentBids.map((bid) => (
                         <TableRow key={bid.id} className="hover:bg-gray-50 transition-colors">
                           <TableCell className="text-xs font-medium py-2">
-                            BID-{String(bid.id).padStart(4, "0")}
+                            {formatBidRef(bid.id)}
                           </TableCell>
                           <TableCell className="text-xs py-2 text-gray-600 max-w-[160px] truncate">
                             {bid.rfqTitle}
                           </TableCell>
                           <TableCell className="text-xs py-2">
-                            ${bid.bidAmount?.toLocaleString() || 0}
+                            {formatMoney(bid.bidAmount)}
                           </TableCell>
                           <TableCell className="text-xs py-2">{bid.deliveryTime}</TableCell>
                           <TableCell className="py-2">
-                            {(() => {
-                              const s = bid.status?.toUpperCase();
-                              const cls =
-                                s === "AWARDED"
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : s === "SUBMITTED"
-                                  ? "bg-blue-100 text-blue-700"
-                                  : "bg-gray-100 text-gray-600";
-                              return (
-                                <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>
-                                  {bid.status}
-                                </span>
-                              );
-                            })()}
+                            <StatusChip status={bid.status} />
                           </TableCell>
                         </TableRow>
                       ))

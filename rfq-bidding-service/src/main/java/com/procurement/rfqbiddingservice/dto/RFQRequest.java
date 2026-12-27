@@ -25,6 +25,9 @@ public class RFQRequest {
 
     private Long requisitionId;
 
-    /** RFQ | RFI | RFP */
+    /** RFQ | RFI | RFP | AUCTION */
     private String sourcingType;
+
+    /** Hide competing prices until RFQ leaves Open (auctions only). */
+    private Boolean sealedBidding;
 }

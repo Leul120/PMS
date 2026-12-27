@@ -39,4 +39,41 @@ public class KafkaConfig {
             .replicas(1)
             .build();
     }
+
+    @Bean
+    public NewTopic invoicePaidTopic() {
+        return TopicBuilder.name("invoice.paid")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
+
+    @Bean
+    public NewTopic invoicePaymentRecordedTopic() {
+        return TopicBuilder.name("invoice.payment.recorded")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
+
+    @Bean
+    public NewTopic invoiceApprovalOverdueTopic() {
+        return TopicBuilder.name("invoice.approval.overdue")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
+
+    @Bean
+    public NewTopic deliveryReturnRequestedTopic() {
+        return TopicBuilder.name("delivery.return.requested").partitions(3).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic invoiceCorrectionSubmittedTopic() {
+        return TopicBuilder.name("invoice.correction.submitted")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
 }

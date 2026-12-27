@@ -36,7 +36,8 @@ public class NotificationService {
                     "delivery.completed", "invoice.discrepancy", "inventory.low-stock",
                     "dispute.raised", "dispute.resolved", "score.updated",
                     "bid.deadline.approaching", "approval.pending",
-                    "approval.reminder", "approval.escalated", "spend.committed"
+                    "approval.reminder", "approval.escalated", "spend.committed",
+                    "invoice.approval.overdue", "delivery.return.requested"
             },
             groupId = "notification-service-group",
             containerFactory = "kafkaListenerContainerFactory")
@@ -63,6 +64,8 @@ public class NotificationService {
                 case "approval.reminder" -> handleApprovalReminder(event);
                 case "approval.escalated" -> handleApprovalEscalated(event);
                 case "spend.committed" -> handleSpendCommitted(event);
+                case "invoice.approval.overdue" -> handleInvoiceApprovalOverdue(event);
+                case "delivery.return.requested" -> handleDeliveryReturnRequested(event);
                 default -> log.warn("Unhandled notification topic: {}", record.topic());
             }
         } catch (Exception e) {
@@ -245,6 +248,40 @@ public class NotificationService {
             "Invoice amount: $" + invoiceAmount + " | Expected: $" + expectedAmount + "\n" +
             "Reason: " + reason + "\nPlease review and resolve.",
             "INVOICE", invoiceId != null ? invoiceId.toString() : null, poId);
+    }
+
+    /** Routes SLA breaches to the accountable approver; unassigned work is visible to the tenant queue. */
+    public void handleInvoiceApprovalOverdue(Map<String, Object> event) {
+        Long tenantId = toLong(event.get("tenantId"));
+        Long invoiceId = toLong(event.get("invoiceId"));
+        Long poId = toLong(event.get("poId"));
+        Long approverId = toLong(event.get("assignedApproverId"));
+        Object amount = event.get("invoiceAmount");
+        String currency = String.valueOf(event.getOrDefault("currency", "USD"));
+        String dueDate = String.valueOf(event.getOrDefault("approvalDueAt", "an earlier date"));
+        String invoiceNumber = "INV-" + String.format("%06d", invoiceId != null ? invoiceId : 0);
+
+        String recipient = approverId != null ? "You" : "The finance approval queue";
+        String message = recipient + " must review " + invoiceNumber + " for " + currency + " " + amount
+            + " linked to PO-" + String.format("%06d", poId != null ? poId : 0)
+            + ". Its approval SLA expired on " + dueDate + ".";
+        saveNotification(tenantId, approverId, "APPROVAL",
+            "Invoice Approval Overdue — " + invoiceNumber,
+            message, "INVOICE", invoiceId != null ? invoiceId.toString() : null, poId);
+        log.warn("Invoice approval overdue: invoiceId={}, approverId={}, tenantId={}",
+            invoiceId, approverId, tenantId);
+    }
+
+    public void handleDeliveryReturnRequested(Map<String, Object> event) {
+        Long tenantId = toLong(event.get("tenantId"));
+        Long returnId = toLong(event.get("returnId"));
+        Long poId = toLong(event.get("poId"));
+        Object quantity = event.get("quantity");
+        String reason = String.valueOf(event.getOrDefault("reason", "Return requested"));
+        saveNotification(tenantId, null, "DELIVERY", "Return to Vendor Requested",
+            "Return #" + returnId + " for PO-" + String.format("%06d", poId != null ? poId : 0)
+                + " covers " + quantity + " unit(s). Reason: " + reason,
+            "DELIVERY", returnId != null ? returnId.toString() : null, poId);
     }
 
     public void handleLowStock(Map<String, Object> event) {

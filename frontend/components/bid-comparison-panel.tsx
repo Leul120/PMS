@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { cn } from "@/lib/utils";
+import { formatMoney } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import {
   type BidScoreBreakdown,
@@ -86,7 +87,13 @@ export function BidComparisonPanel({
                       <span className="ml-1 text-[10px] text-emerald-600 font-normal">recommended</span>
                     )}
                   </td>
-                  <td className="px-2 py-1.5 text-right">${bid.bidAmount.toLocaleString()}</td>
+                  <td className="px-2 py-1.5 text-right">
+                    {bid.amountSealed ? (
+                      <span className="text-amber-700 text-[11px]">Sealed</span>
+                    ) : (
+                      formatMoney(bid.bidAmount)
+                    )}
+                  </td>
                   <td className="px-2 py-1.5 text-right text-gray-500">{bid.deliveryTime}</td>
                   <td className="px-2 py-1.5 text-right font-semibold">
                     {bid.score > 0 ? bid.score : "—"}

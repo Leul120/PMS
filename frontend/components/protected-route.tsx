@@ -8,12 +8,19 @@ import { Loader2 } from "lucide-react";
 
 const publicRoutes = ["/login", "/register", "/forgot-password", "/reset-password", "/vendor-register"];
 
+function isPublicPath(pathname: string | null) {
+  if (!pathname) return false;
+  if (publicRoutes.includes(pathname)) return true;
+  if (pathname.startsWith("/punchout/")) return true;
+  return false;
+}
+
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { isAuthenticated, user, permissions, hasPermission, roleFamily } = useAuthStore();
   const [isHydrated, setIsHydrated] = useState(false);
-  const isPublicRoute = publicRoutes.includes(pathname);
+  const isPublicRoute = isPublicPath(pathname);
 
   useEffect(() => {
     if (useAuthStore.persist?.hasHydrated?.()) {
@@ -43,7 +50,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    if (isAuthenticated && isPublicRoute) {
+    if (isAuthenticated && isPublicRoute && !pathname?.startsWith("/punchout/")) {
       const userRole = user?.role || user?.roleName;
       router.push(getHomePath(userRole, permissions, hasPermission, roleFamily));
     }

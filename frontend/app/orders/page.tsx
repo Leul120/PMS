@@ -1,74 +1,64 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { poApi, getCompanyNameMap, poStatusQuery, resolveVendorIdsFromSearch } from "@/lib/api";
-import type { PagedResponse } from "@/lib/api";
-import { displayVendorName } from "@/lib/display";
-import { useToast } from "@/hooks/use-toast";
-import { DeliveryDialog } from "../deliveries/delivery-dialog";
-import { PaginationControls } from "@/components/ui/pagination-controls";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { RequireAccess } from "@/components/require-role";
-import { useAuthStore, isVendorRole } from "@/lib/auth-store";
-import { useListDeepLink } from "@/hooks/use-list-deep-link";
+import { poApi, changeOrderApi, erpApi, getVendorNameMap, poStatusQuery, poTabQuery, resolveVendorIdsFromSearch } from "@/lib/api";
+import { displayVendorName, formatPoRef, formatRfqRef } from "@/lib/display";
+import { formatMoney, formatDateTime } from "@/lib/format";
+import { PAGE_SIZE, SEARCH_DEBOUNCE_MS } from "@/lib/list-constants";
+import { useToast } from "@/hooks/use-toast";
+import { PODialog } from "../procurement/po-dialog";
+import { DeliveryDialog } from "../deliveries/delivery-dialog";
+import { PaginationControls } from "@/components/ui/pagination-controls";
 import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
+import { PoApprovalBadge } from "@/components/po-approval-badge";
 import { WorkflowNextStep } from "@/components/workflow-next-step";
+import { ProcurementAttachments } from "@/components/procurement-attachments";
+import { StatusChip } from "@/components/status-chip";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { RequireAccess } from "@/components/require-role";
+import { useListDeepLink } from "@/hooks/use-list-deep-link";
+import { useAuthStore, isVendorRole } from "@/lib/auth-store";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
-  Search,
-  MoreHorizontal,
-  Package,
-  Truck,
-  CheckCircle2,
-  Clock,
-  Loader2,
-  ShoppingCart,
-  Download,
+  Plus, Search, Filter, MoreHorizontal, Download, Loader2,
+  ShoppingCart, CheckCircle2, XCircle, AlertCircle, Clock, FilePen, Upload, Truck,
 } from "lucide-react";
 
-function exportOrdersToCSV(orders: any[]) {
-  const headers = ["PO Number", "Vendor", "Amount", "Status", "Order Date", "Expected Delivery", "Tracking Number"];
-  const rows = orders.map((o) => [
-    o.poNumber || "",
-    o.companyName || "",
-    o.totalAmount ?? "",
-    o.status || "",
-    o.createdAt ? new Date(o.createdAt).toLocaleDateString() : "",
-    o.deliveryDate ? new Date(o.deliveryDate).toLocaleDateString() : "",
-    o.trackingNumber || "",
-  ]);
-  const csv = [headers, ...rows].map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `purchase-orders-${new Date().toISOString().split("T")[0]}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+interface PurchaseOrder {
+  id: string;
+  rfqId?: string;
+  poNumber: string;
+  title?: string;
+  description?: string;
+  companyName?: string;
+  vendorId?: string;
+  totalAmount: number;
+  status: string;
+  priority?: string;
+  createdAt: string;
+  deliveryDate?: string;
+  orderedQuantity?: number;
+  receivedQuantity?: number;
+  requiredApproverRole?: string | null;
+  currentApprovalLevel?: number | null;
+  workflowContext?: { autoApproved?: boolean; approvalMode?: string; currentLevel?: number; requiredMaxLevel?: number } | any;
 }
 
 function daysAgo(dateStr: string) {
@@ -79,66 +69,83 @@ function daysAgo(dateStr: string) {
   return `${days}d ago`;
 }
 
-interface Order {
-  id: string;
-  poNumber: string;
-  title?: string;
-  description?: string;
-  companyName?: string;
-  totalAmount: number;
-  status: string;
-  deliveryStatus?: string;
-  createdAt: string;
-  deliveryDate?: string;
-  trackingNumber?: string;
-}
-
 export default function OrdersPage() {
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [filteredOrders, setFilteredOrders] = useState<Order[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [filteredOrders, setFilteredOrders] = useState<PurchaseOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [selectedPO, setSelectedPO] = useState<PurchaseOrder | null>(null);
+  const [detailPO, setDetailPO] = useState<PurchaseOrder | null>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [totalElements, setTotalElements] = useState(0);
-  const PAGE_SIZE = 50;
-  // Detail dialog + status filter
-  const [detailOrder, setDetailOrder] = useState<Order | null>(null);
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [activeTab, setActiveTab] = useState("all");
+  const [prefillRfqId, setPrefillRfqId] = useState<string | undefined>();
+  const [deliveryDialogOpen, setDeliveryDialogOpen] = useState(false);
+  const [deliveryPOId, setDeliveryPOId] = useState<string | undefined>();
+  const [vendorFilterId, setVendorFilterId] = useState<string | null>(null);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const router = useRouter();
   const { toast } = useToast();
   const hasPermission = useAuthStore((state) => state.hasPermission);
   const hasRole = useAuthStore((state) => state.hasRole);
   const user = useAuthStore((state) => state.user);
   const roleFamily = useAuthStore((state) => state.roleFamily);
+  const canCreatePO = hasPermission("po:create");
+  const canApprovePO = hasPermission("po:approve");
   const canLogDelivery = hasPermission("deliveries:update");
-  const canExport = hasPermission("reports:view");
-  const canAcknowledge = hasPermission("po:acknowledge") && isVendorRole(user?.role || user?.roleName, roleFamily);
-  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
+  const canAcknowledge =
+    hasPermission("po:acknowledge") &&
+    isVendorRole(user?.role || user?.roleName, roleFamily);
+  const canPushErp =
+    hasPermission("integrations:manage") ||
+    hasPermission("po:create") ||
+    hasPermission("po:approve") ||
+    hasPermission("settings:update");
+  const canRejectPO = hasPermission("po:reject");
+  const canChangeOrder = hasPermission("po:change-order");
+  const [coDialogOpen, setCoDialogOpen] = useState(false);
+  const [coTargetPO, setCoTargetPO] = useState<PurchaseOrder | null>(null);
+  const [coForm, setCoForm] = useState({ reason: "", proposedTotalAmount: "", proposedExpectedDeliveryDate: "", proposedCostCenter: "" });
+  const [coSaving, setCoSaving] = useState(false);
+  const [pendingChangeOrders, setPendingChangeOrders] = useState(0);
+  const userRole = useAuthStore((state) => state.user?.role || state.user?.roleName);
+  const userRoleUpper = (userRole || "").toUpperCase();
 
-  // Delivery dialog pre-filled from PO
-  const [deliveryDialogOpen, setDeliveryDialogOpen] = useState(false);
-  const [deliveryPOId, setDeliveryPOId] = useState<string | null>(null);
+  function canUserApproveThisPO(po: PurchaseOrder) {
+    if (!canApprovePO) return false;
+    if (userRoleUpper === "SUPER_ADMIN") return true;
+    if (!po.requiredApproverRole) return true;
+    return userRoleUpper === String(po.requiredApproverRole).toUpperCase();
+  }
 
-  const loadOrders = useCallback(async (page = 0) => {
+  const loadPurchaseOrders = useCallback(async (page = 0) => {
     try {
       setLoading(true);
-      const vendorMap = await getCompanyNameMap();
-      const vendorIds = resolveVendorIdsFromSearch(debouncedSearch, Object.fromEntries(vendorMap));
-      const [response] = await Promise.all([
-        poApi.getAll({
-          page,
-          size: PAGE_SIZE,
-          search: debouncedSearch,
-          vendorIds: vendorIds.length ? vendorIds : undefined,
-          ...poStatusQuery(statusFilter),
-          sort: "id-desc",
-        }),
-      ]);
+      const vendorMap = await getVendorNameMap();
+      const searchVendorIds = resolveVendorIdsFromSearch(debouncedSearch, Object.fromEntries(vendorMap));
+      const vendorIds: number[] | undefined = vendorFilterId
+        ? [Number(vendorFilterId)].filter((n) => Number.isFinite(n))
+        : searchVendorIds.length
+          ? searchVendorIds
+          : undefined;
+      const tabQuery = activeTab === "all" ? poStatusQuery(statusFilter) : poTabQuery(activeTab);
+      const response = await poApi.getAll({
+        page,
+        size: PAGE_SIZE,
+        search: vendorFilterId ? undefined : debouncedSearch,
+        vendorIds,
+        ...tabQuery,
+        sort: "id-desc",
+      });
       const items = response.content ?? [];
       const normalised = items.map((po: any) => {
-        const vendorId = String(po.vendorId || '');
+        const vendorId = String(po.vendorId || "");
         const companyName = displayVendorName(vendorId, {
           name: po.vendorName || po.companyName,
           map: vendorMap,
@@ -147,500 +154,860 @@ export default function OrdersPage() {
         return {
           ...po,
           id: String(po.id || po.poId),
-          poNumber: po.poNumber || `PO-${String(po.poId || po.id).padStart(6, "0")}`,
+          rfqId: po.rfqId ? String(po.rfqId) : undefined,
+          vendorId: vendorId || undefined,
+          poNumber: formatPoRef(po.poId || po.id, po.poNumber),
           companyName,
           createdAt: po.createdAt || po.issueDate,
           deliveryDate: po.deliveryDate || po.expectedDeliveryDate,
           totalAmount: Number(po.totalAmount) || 0,
+          orderedQuantity: po.orderedQuantity != null ? Number(po.orderedQuantity) : undefined,
+          receivedQuantity: po.receivedQuantity != null ? Number(po.receivedQuantity) : undefined,
         };
       });
-      setOrders(normalised);
+      setPurchaseOrders(normalised);
       setFilteredOrders(normalised);
       setTotalPages(response.totalPages ?? 0);
       setTotalElements(response.totalElements ?? 0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load orders");
+      setError(err instanceof Error ? err.message : "Failed to load purchase orders");
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, statusFilter]);
-
-  const handleAcknowledge = useCallback(async (orderId: string) => {
-    try {
-      setAcknowledgingId(orderId);
-      await poApi.acknowledge(orderId);
-      toast({ title: "Order acknowledged", description: "The buyer has been notified." });
-      setDetailOrder(null);
-      loadOrders(currentPage);
-    } catch (err) {
-      toast({
-        title: "Failed to acknowledge order",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setAcknowledgingId(null);
-    }
-  }, [currentPage, loadOrders, toast]);
+  }, [activeTab, debouncedSearch, statusFilter, vendorFilterId]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
   useEffect(() => {
+    if (!hasPermission("po:read")) return;
     setCurrentPage(0);
-  }, [debouncedSearch, statusFilter]);
+  }, [debouncedSearch, statusFilter, activeTab, vendorFilterId]);
 
   useEffect(() => {
     if (!hasPermission("po:read")) return;
-    loadOrders(currentPage);
-  }, [currentPage, loadOrders]);
+    loadPurchaseOrders(currentPage);
+  }, [currentPage, loadPurchaseOrders]);
 
-  useListDeepLink(orders, loading, (order) => setDetailOrder(order), { paramNames: ["id"] });
+  useListDeepLink(purchaseOrders, loading, (po) => setDetailPO(po), {
+    paramNames: ["id"],
+    resolve: async (_param, value) => {
+      const po = await poApi.getById(value).catch(() => null);
+      if (!po) return null;
+      const vendorMap = await getVendorNameMap().catch(() => new Map<string, string>());
+      const vendorId = String(po.vendorId || "");
+      return {
+        ...po,
+        id: String(po.id || po.poId),
+        rfqId: po.rfqId ? String(po.rfqId) : undefined,
+        vendorId: vendorId || undefined,
+        poNumber: formatPoRef(po.poId || po.id, po.poNumber),
+        companyName: displayVendorName(vendorId, {
+          name: po.vendorName || po.companyName,
+          map: vendorMap,
+          empty: "N/A",
+        }),
+        createdAt: po.createdAt || po.issueDate,
+        deliveryDate: po.deliveryDate || po.expectedDeliveryDate,
+        totalAmount: Number(po.totalAmount) || 0,
+        orderedQuantity: po.orderedQuantity != null ? Number(po.orderedQuantity) : undefined,
+        receivedQuantity: po.receivedQuantity != null ? Number(po.receivedQuantity) : undefined,
+      } as PurchaseOrder;
+    },
+  });
 
-  const getStatusVariant = (status: string) => {
+  const loadPendingChangeOrders = useCallback(() => {
+    if (!canChangeOrder) return;
+    changeOrderApi.listPending()
+      .then((list) => setPendingChangeOrders(list?.length || 0))
+      .catch(() => setPendingChangeOrders(0));
+  }, [canChangeOrder]);
+
+  useEffect(() => {
+    loadPendingChangeOrders();
+  }, [loadPendingChangeOrders]);
+
+  useEffect(() => {
+    const rfqId = searchParams.get("rfqId");
+    if (!rfqId || !canCreatePO) return;
+    setPrefillRfqId(rfqId);
+    setSelectedPO(null);
+    setDialogOpen(true);
+    // Preserve other params except rfqId
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("rfqId");
+    const qs = next.toString();
+    router.replace(qs ? `/orders?${qs}` : "/orders", { scroll: false });
+  }, [searchParams, canCreatePO, router]);
+
+  useEffect(() => {
+    const vendor = searchParams.get("vendor");
+    if (!vendor) return;
+    setVendorFilterId(vendor);
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("vendor");
+    const qs = next.toString();
+    router.replace(qs ? `/orders?${qs}` : "/orders", { scroll: false });
+  }, [searchParams, router]);
+
+  // URL tab aliases: approve → pending, open → approved, closed → rejected
+  useEffect(() => {
+    const tab = searchParams.get("tab");
+    if (!tab) return;
+    const map: Record<string, string> = {
+      approve: "pending",
+      open: "approved",
+      closed: "rejected",
+      pending: "pending",
+      approved: "approved",
+      rejected: "rejected",
+      all: "all",
+    };
+    const next = map[tab];
+    if (next && next !== activeTab) setActiveTab(next);
+  }, [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function handleExport() {
+    const headers = ["PO Number", "Description", "Vendor", "Status", "Priority", "Total Amount", "Created At", "Delivery Date"];
+    const rows = filteredOrders.map((po) => [
+      po.poNumber,
+      po.description || po.title || "",
+      po.companyName || "",
+      po.status,
+      po.priority || "",
+      po.totalAmount?.toString() || "0",
+      po.createdAt ? new Date(po.createdAt).toLocaleDateString() : "",
+      po.deliveryDate ? new Date(po.deliveryDate).toLocaleDateString() : "",
+    ]);
+    const csvContent = [headers.join(","), ...rows.map((r) => r.map((cell) => `"${cell}"`).join(","))].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv" });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `purchase-orders-${new Date().toISOString().split("T")[0]}.csv`;
+    a.click();
+    window.URL.revokeObjectURL(url);
+    toast({ title: "Export Complete", description: `${filteredOrders.length} orders exported to CSV` });
+  }
+
+  async function handleApprove(id: string) {
+    try {
+      await poApi.approve(id);
+      toast({ title: "Order Approved", description: "Purchase order has been approved." });
+      loadPurchaseOrders(currentPage);
+    } catch (err) {
+      toast({ title: "Error", description: err instanceof Error ? err.message : "Failed to approve order", variant: "destructive" });
+    }
+  }
+
+  async function handleReject(id: string) {
+    try {
+      await poApi.reject(id);
+      toast({ title: "Order Rejected", description: "Purchase order has been rejected." });
+      loadPurchaseOrders(currentPage);
+    } catch (err) {
+      toast({ title: "Error", description: err instanceof Error ? err.message : "Failed to reject order", variant: "destructive" });
+    }
+  }
+
+  async function handlePushToErp(id: string) {
+    try {
+      const job = await erpApi.pushPo(id);
+      toast({
+        title: "ERP export queued",
+        description: `Job #${job.id} status: ${job.status}`,
+      });
+    } catch (err) {
+      toast({
+        title: "ERP push failed",
+        description: err instanceof Error ? err.message : "Could not push to ERP",
+        variant: "destructive",
+      });
+    }
+  }
+
+  const isPending = (status: string) =>
+    status?.toLowerCase().includes("pending") || status?.toLowerCase() === "draft";
+
+  const isAmendable = (status: string) =>
+    ["approved", "acknowledged", "issued"].includes(status?.toLowerCase() || "");
+
+  const canExportErp = (status: string) => {
     const s = status?.toLowerCase() || "";
-    if (s === "delivered") return "success";
-    if (s === "shipped" || s === "in_transit") return "default";
-    if (s.includes("approved") && !s.includes("pending")) return "success";
-    if (s.includes("pending") || s === "draft") return "warning";
-    if (s.includes("rejected")) return "destructive";
-    return "secondary";
+    return ["approved", "acknowledged", "issued", "partially received", "delivered"].some((x) => s.includes(x));
   };
 
-  const isPending = (s: string) => s?.toLowerCase().includes("pending") || s?.toLowerCase() === "draft";
+  function openChangeOrder(po: PurchaseOrder) {
+    setCoTargetPO(po);
+    setCoForm({ reason: "", proposedTotalAmount: "", proposedExpectedDeliveryDate: "", proposedCostCenter: "" });
+    setCoDialogOpen(true);
+  }
+
+  async function handleCreateChangeOrder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!coTargetPO) return;
+    try {
+      setCoSaving(true);
+      const created = await changeOrderApi.create(coTargetPO.id, {
+        reason: coForm.reason,
+        proposedTotalAmount: coForm.proposedTotalAmount ? Number(coForm.proposedTotalAmount) : undefined,
+        proposedExpectedDeliveryDate: coForm.proposedExpectedDeliveryDate || undefined,
+        proposedCostCenter: coForm.proposedCostCenter || undefined,
+      });
+      await changeOrderApi.submit((created as any).id);
+      toast({ title: "Change order submitted", description: `Change #${(created as any).changeNumber ?? ""} sent for approval.` });
+      setCoDialogOpen(false);
+      setCoTargetPO(null);
+      loadPendingChangeOrders();
+    } catch (err) {
+      toast({
+        title: "Error",
+        description: err instanceof Error ? err.message : "Failed to submit change order",
+        variant: "destructive",
+      });
+    } finally {
+      setCoSaving(false);
+    }
+  }
+
+  const pendingOrders = activeTab === "pending" ? purchaseOrders : purchaseOrders.filter((po) => isPending(po.status));
+  const approvedOrders = activeTab === "approved" ? purchaseOrders : purchaseOrders.filter(
+    (po) => po.status?.toLowerCase().includes("approved") && !po.status?.toLowerCase().includes("pending")
+  );
+  const rejectedOrders = activeTab === "rejected" ? purchaseOrders : purchaseOrders.filter((po) => po.status?.toLowerCase().includes("rejected"));
+  const totalSpend = approvedOrders.reduce((s, po) => s + po.totalAmount, 0);
+
+  const statCards = [
+    {
+      label: "Total Orders",
+      value: purchaseOrders.length,
+      sub: totalSpend > 0 ? `${formatMoney(totalSpend)} approved` : undefined,
+      icon: ShoppingCart,
+    },
+    {
+      label: "Awaiting Approval",
+      value: pendingOrders.length,
+      sub: pendingOrders.length > 0 ? "Requires your attention" : "All caught up",
+      icon: Clock,
+    },
+    {
+      label: "Approved",
+      value: approvedOrders.length,
+      sub: approvedOrders.length > 0 ? `${formatMoney(approvedOrders.reduce((s, p) => s + p.totalAmount, 0))} total` : undefined,
+      icon: CheckCircle2,
+    },
+    {
+      label: "Rejected",
+      value: rejectedOrders.length,
+      sub: rejectedOrders.length > 0 ? "Review needed" : undefined,
+      icon: XCircle,
+    },
+  ];
+
+  function POTable({ orders, showActions = false, showDate = true }: {
+    orders: PurchaseOrder[];
+    showActions?: boolean;
+    showDate?: boolean;
+  }) {
+
+    if (orders.length === 0) {
+      return (
+        <div className="flex flex-col items-center justify-center py-12 text-center">
+          <ShoppingCart className="h-8 w-8 text-gray-300 mb-3" />
+          <p className="text-sm font-medium text-gray-600">No orders here</p>
+          <p className="text-xs text-gray-400 mt-1">
+            {canCreatePO ? "Create a new purchase order to get started." : "No purchase orders in this category."}
+          </p>
+          {canCreatePO && (
+            <Button size="sm" className="mt-3 text-xs h-8" onClick={() => setDialogOpen(true)}>
+              <Plus className="mr-1.5 h-3.5 w-3.5" /> Create PO
+            </Button>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">PO Number</TableHead>
+            <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Description</TableHead>
+            <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Vendor</TableHead>
+            <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Amount</TableHead>
+            <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Status</TableHead>
+            {showDate && <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Submitted</TableHead>}
+            <TableHead className="text-right text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {orders.map((po) => (
+            <TableRow key={po.id} className="hover:bg-gray-50 transition-colors cursor-pointer" onClick={() => setDetailPO(po)}>
+              <TableCell className="font-medium text-xs">
+                <span className="font-mono">{po.poNumber}</span>
+              </TableCell>
+              <TableCell className="text-xs max-w-[180px]">
+                <span className="truncate block">{po.description || po.title || <span className="text-gray-400 italic">No description</span>}</span>
+              </TableCell>
+              <TableCell className="text-xs text-gray-700">{po.companyName || "—"}</TableCell>
+              <TableCell className="text-xs font-semibold text-gray-900">
+                {formatMoney(po.totalAmount)}
+              </TableCell>
+              <TableCell>
+                <div className="flex flex-col items-start gap-0.5">
+                  <StatusChip status={po.status} />
+                  <PoApprovalBadge
+                    amount={po.totalAmount}
+                    status={po.status}
+                    requiredApproverRole={po.requiredApproverRole}
+                    autoApproved={po.workflowContext?.autoApproved}
+                    approvalMode={po.workflowContext?.approvalMode}
+                    currentLevel={po.workflowContext?.currentLevel ?? po.currentApprovalLevel}
+                    maxLevel={po.workflowContext?.requiredMaxLevel}
+                  />
+                </div>
+              </TableCell>
+              {showDate && (
+                <TableCell className="text-xs text-gray-500">
+                  <span title={formatDateTime(po.createdAt)}>{daysAgo(po.createdAt)}</span>
+                </TableCell>
+              )}
+              <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                {showActions && isPending(po.status) && (canUserApproveThisPO(po) || canRejectPO) ? (
+                  <div className="flex items-center justify-end gap-1.5">
+                    {canRejectPO && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px] border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300"
+                        onClick={() => handleReject(po.id)}
+                      >
+                        Reject
+                      </Button>
+                    )}
+                    {canUserApproveThisPO(po) && (
+                      <Button
+                        size="sm"
+                        className="h-7 text-[11px] bg-emerald-600 hover:bg-emerald-700"
+                        onClick={() => handleApprove(po.id)}
+                      >
+                        Approve
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" className="h-7 w-7">
+                        <MoreHorizontal className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="text-xs">
+                      <DropdownMenuLabel className="text-xs">Actions</DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      {canCreatePO && (
+                        <DropdownMenuItem onClick={() => { setSelectedPO(po); setDialogOpen(true); }}>
+                          Edit Order
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem
+                        onClick={async () => {
+                          try {
+                            await poApi.downloadPdf(po.id, `${po.poNumber || "PO"}.pdf`);
+                          } catch (err) {
+                            toast({
+                              title: "Download failed",
+                              description: err instanceof Error ? err.message : "Could not download PDF",
+                              variant: "destructive",
+                            });
+                          }
+                        }}
+                      >
+                        <Download className="mr-1.5 h-3.5 w-3.5" /> Download PDF
+                      </DropdownMenuItem>
+                      {canPushErp && canExportErp(po.status) && (
+                        <DropdownMenuItem onClick={() => handlePushToErp(po.id)}>
+                          <Upload className="mr-1.5 h-3.5 w-3.5" /> Push to ERP
+                        </DropdownMenuItem>
+                      )}
+                      {canChangeOrder && isAmendable(po.status) && (
+                        <DropdownMenuItem onClick={() => openChangeOrder(po)}>
+                          <FilePen className="mr-1.5 h-3.5 w-3.5" /> Change order
+                        </DropdownMenuItem>
+                      )}
+                      {isPending(po.status) && (
+                        <>
+                          <DropdownMenuSeparator />
+                          {canApprovePO && (
+                            <DropdownMenuItem onClick={() => handleApprove(po.id)} className="text-emerald-700">
+                              Approve
+                            </DropdownMenuItem>
+                          )}
+                          {canRejectPO && (
+                            <DropdownMenuItem onClick={() => handleReject(po.id)} className="text-destructive">
+                              Reject
+                            </DropdownMenuItem>
+                          )}
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    );
+  }
+
   return (
     <RequireAccess permission="po:read">
-    <DashboardLayout>
-      <div className="space-y-4">
-        <ProcurementPipelineBanner activeStep="fulfillment" />
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-semibold text-gray-900">Order Fulfillment</h1>
-            <p className="text-xs text-gray-500 mt-0.5">Track orders, deliveries, and receipts</p>
-          </div>
-          <div className="flex gap-2">
-            {canExport && filteredOrders.length > 0 && (
-              <Button size="sm" variant="outline" className="text-xs h-8 gap-1.5" onClick={() => exportOrdersToCSV(filteredOrders)}>
-                <Download className="h-3.5 w-3.5" />Export CSV
+      <DashboardLayout>
+        <div className="space-y-4">
+          <ProcurementPipelineBanner activeStep="orders" />
+          {/* Header */}
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-semibold text-gray-900">Orders</h1>
+                {canChangeOrder && pendingChangeOrders > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-700 text-[10px] font-medium px-2 py-0.5">
+                    <FilePen className="h-3 w-3" /> {pendingChangeOrders} change order{pendingChangeOrders > 1 ? "s" : ""} pending
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">Create, approve, and fulfill purchase orders in one place</p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" className="text-xs h-8 gap-1.5" onClick={handleExport}>
+                <Download className="h-3.5 w-3.5" /> Export CSV
               </Button>
-            )}
+              {canCreatePO && (
+                <Button size="sm" className="text-xs h-8 gap-1.5" onClick={() => { setSelectedPO(null); setDialogOpen(true); }}>
+                  <Plus className="h-3.5 w-3.5" /> New Purchase Order
+                </Button>
+              )}
+            </div>
           </div>
+
+          {error && (
+            <div className="rounded-lg bg-red-50 border border-red-100 p-3 flex items-start gap-2 text-xs text-red-700">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-medium">Failed to load orders</p>
+                <p className="text-red-500 mt-0.5">{error}</p>
+                <Button variant="outline" size="sm" className="mt-2 text-xs h-7 border-red-200" onClick={() => loadPurchaseOrders(currentPage)}>
+                  Retry
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Flat metric strip */}
+          <div className="grid grid-cols-2 md:grid-cols-4 divide-x divide-gray-200 border border-gray-200 rounded">
+            {statCards.map(({ label, value, sub, icon: Icon }) => (
+              <div key={label} className="px-4 py-3 flex items-center gap-3">
+                <Icon className="h-4 w-4 text-gray-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wide">{label}</p>
+                  {loading ? <div className="h-5 w-10 bg-gray-100 rounded animate-pulse mt-0.5" /> : <p className="text-xl font-semibold text-gray-900 mt-0.5">{value}</p>}
+                  {!loading && sub && <p className="text-[10px] text-gray-400 mt-0.5">{sub}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Pending banner */}
+          {!loading && pendingOrders.length > 0 && (canApprovePO || canRejectPO) && (
+            <div className="border-l-4 border-amber-400 bg-amber-50 px-4 py-3 flex items-center gap-3">
+              <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
+              <p className="text-xs text-amber-800">
+                <span className="font-semibold">{pendingOrders.length} order{pendingOrders.length > 1 ? "s" : ""}</span> awaiting your approval.
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto h-7 text-xs border-amber-300 text-amber-700 hover:bg-amber-100"
+                onClick={() => setActiveTab("pending")}
+              >
+                Review Now
+              </Button>
+            </div>
+          )}
+
+          {/* Tabs */}
+          <Tabs value={activeTab} onValueChange={setActiveTab}>
+            <TabsList>
+              <TabsTrigger value="all" data-value="all">
+                All
+                {!loading && <span className="ml-1.5 text-[10px] bg-gray-200 text-gray-600 rounded-full px-1.5 py-0.5">{purchaseOrders.length}</span>}
+              </TabsTrigger>
+              <TabsTrigger value="pending" data-value="pending">
+                Create &amp; approve
+                {!loading && pendingOrders.length > 0 && (
+                  <span className="ml-1.5 text-[10px] bg-amber-500 text-white rounded-full px-1.5 py-0.5">{pendingOrders.length}</span>
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="approved" data-value="approved">Open / fulfill</TabsTrigger>
+              <TabsTrigger value="rejected" data-value="rejected">Closed</TabsTrigger>
+            </TabsList>
+
+            {/* ALL tab */}
+            <TabsContent value="all" className="mt-4">
+              <div className="border border-gray-200 rounded overflow-hidden">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-b border-gray-100">
+                  <div>
+                    <p className="text-sm font-medium text-gray-700">All Purchase Orders</p>
+                    <p className="text-xs text-gray-400">{totalElements} total orders</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <div className="relative">
+                      <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+                      <Input
+                        type="search"
+                        placeholder="Search by PO#, vendor, description..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="pl-8 h-8 text-xs w-60"
+                      />
+                    </div>
+                    {vendorFilterId && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs"
+                        onClick={() => setVendorFilterId(null)}
+                      >
+                        Clear vendor filter
+                      </Button>
+                    )}
+                    <Select value={statusFilter} onValueChange={setStatusFilter}>
+                      <SelectTrigger className="w-[140px] h-8 text-xs">
+                        <Filter className="mr-1.5 h-3.5 w-3.5" />
+                        <SelectValue placeholder="All statuses" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ALL">All Statuses</SelectItem>
+                        <SelectItem value="Approved">Approved</SelectItem>
+                        <SelectItem value="Pending Approval">Pending Approval</SelectItem>
+                        <SelectItem value="Rejected">Rejected</SelectItem>
+                        <SelectItem value="Draft">Draft</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div>
+                  {loading ? (
+                    <div className="flex items-center justify-center py-12">
+                      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    </div>
+                  ) : (
+                    <POTable orders={filteredOrders} showDate />
+                  )}
+                </div>
+                <PaginationControls
+                  page={currentPage}
+                  totalPages={totalPages}
+                  totalElements={totalElements}
+                  size={PAGE_SIZE}
+                  onPageChange={(p) => setCurrentPage(p)}
+                  loading={loading}
+                />
+              </div>
+            </TabsContent>
+
+            {/* PENDING tab */}
+            <TabsContent value="pending" className="mt-4">
+              <div className="border border-gray-200 rounded overflow-hidden">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-b border-gray-100">
+                  <div>
+                    <p className="text-sm font-medium text-gray-700">Orders Awaiting Approval</p>
+                    <p className="text-xs text-gray-400">
+                      {pendingOrders.length > 0
+                        ? `${pendingOrders.length} order${pendingOrders.length > 1 ? "s" : ""} need${pendingOrders.length === 1 ? "s" : ""} review`
+                        : "Nothing to review — you're all caught up!"}
+                    </p>
+                  </div>
+                </div>
+                <div>
+                  {loading ? (
+                    <div className="flex items-center justify-center py-12">
+                      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    </div>
+                  ) : (
+                    <POTable orders={pendingOrders} showActions showDate />
+                  )}
+                </div>
+              </div>
+            </TabsContent>
+
+            {/* APPROVED tab */}
+            <TabsContent value="approved" className="mt-4">
+              <div className="border border-gray-200 rounded overflow-hidden">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-b border-gray-100">
+                  <div>
+                    <p className="text-sm font-medium text-gray-700">Approved Orders</p>
+                    <p className="text-xs text-gray-400">
+                      {approvedOrders.length > 0
+                        ? `${approvedOrders.length} orders — ${formatMoney(approvedOrders.reduce((s, p) => s + p.totalAmount, 0))} total value`
+                        : "No approved orders yet"}
+                    </p>
+                  </div>
+                </div>
+                <div>
+                  {loading ? (
+                    <div className="flex items-center justify-center py-12">
+                      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    </div>
+                  ) : (
+                    <POTable orders={approvedOrders} showDate />
+                  )}
+                </div>
+              </div>
+            </TabsContent>
+
+            {/* REJECTED tab */}
+            <TabsContent value="rejected" className="mt-4">
+              <div className="border border-gray-200 rounded overflow-hidden">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-4 py-3 border-b border-gray-100">
+                  <div>
+                    <p className="text-sm font-medium text-gray-700">Rejected Orders</p>
+                    <p className="text-xs text-gray-400">
+                      {rejectedOrders.length > 0
+                        ? `${rejectedOrders.length} rejected order${rejectedOrders.length > 1 ? "s" : ""}`
+                        : "No rejected orders"}
+                    </p>
+                  </div>
+                </div>
+                <div>
+                  {loading ? (
+                    <div className="flex items-center justify-center py-12">
+                      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                    </div>
+                  ) : (
+                    <POTable orders={rejectedOrders} showDate />
+                  )}
+                </div>
+              </div>
+            </TabsContent>
+          </Tabs>
         </div>
 
-        {error && (
-          <div className="rounded-md bg-red-50 p-3 text-red-600 text-xs">
-            <p>{error}</p>
-            <Button variant="outline" size="sm" onClick={() => loadOrders(currentPage)} className="mt-2 text-xs h-7">
-              Retry
+        <PODialog
+          open={dialogOpen}
+          onOpenChange={(open) => {
+            setDialogOpen(open);
+            if (!open) {
+              setSelectedPO(null);
+              setPrefillRfqId(undefined);
+            }
+          }}
+          onSuccess={() => loadPurchaseOrders(currentPage)}
+          initialRfqId={prefillRfqId}
+          initialData={selectedPO}
+        />
+
+        <Dialog open={!!detailPO} onOpenChange={(o) => !o && setDetailPO(null)}>
+          <DialogContent className="sm:max-w-[480px] rounded">
+            <DialogHeader>
+              <DialogTitle className="text-sm">{detailPO?.poNumber}</DialogTitle>
+              <DialogDescription className="text-xs">Purchase order details</DialogDescription>
+            </DialogHeader>
+            {detailPO && (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-gray-500">Status</p>
+                    <div className="mt-0.5 flex flex-col items-start gap-0.5">
+                      <StatusChip status={detailPO.status} />
+                      <PoApprovalBadge
+                        amount={detailPO.totalAmount}
+                        status={detailPO.status}
+                        requiredApproverRole={detailPO.requiredApproverRole}
+                        autoApproved={detailPO.workflowContext?.autoApproved}
+                        approvalMode={detailPO.workflowContext?.approvalMode}
+                        currentLevel={detailPO.workflowContext?.currentLevel ?? detailPO.currentApprovalLevel}
+                        maxLevel={detailPO.workflowContext?.requiredMaxLevel}
+                        className="max-w-none"
+                      />
+                    </div>
+                  </div>
+                  <div><p className="text-gray-500">Vendor</p><p className="font-medium mt-0.5">{detailPO.companyName || "—"}</p></div>
+                  <div><p className="text-gray-500">Total Amount</p><p className="font-semibold text-base mt-0.5">{formatMoney(detailPO.totalAmount)}</p></div>
+                  <div><p className="text-gray-500">Priority</p><p className="font-medium mt-0.5">{detailPO.priority || "—"}</p></div>
+                  <div><p className="text-gray-500">Submitted</p><p className="font-medium mt-0.5">{detailPO.createdAt ? new Date(detailPO.createdAt).toLocaleDateString() : "—"}</p></div>
+                  <div><p className="text-gray-500">Expected Delivery</p><p className="font-medium mt-0.5">{detailPO.deliveryDate ? new Date(detailPO.deliveryDate).toLocaleDateString() : "—"}</p></div>
+                  {(detailPO.orderedQuantity != null || detailPO.receivedQuantity != null) && (
+                    <div>
+                      <p className="text-gray-500">Receipt progress</p>
+                      <p className="font-medium mt-0.5">
+                        {detailPO.receivedQuantity ?? 0} / {detailPO.orderedQuantity ?? 0} received
+                      </p>
+                    </div>
+                  )}
+                  {detailPO.rfqId && (
+                    <div>
+                      <p className="text-gray-500">Linked RFQ</p>
+                      <p className="font-medium mt-0.5">{formatRfqRef(detailPO.rfqId)}</p>
+                    </div>
+                  )}
+                </div>
+                {(detailPO.description || detailPO.title) && (
+                  <div><p className="text-gray-500 mb-0.5">Description</p><p className="text-gray-700">{detailPO.description || detailPO.title}</p></div>
+                )}
+                <ProcurementAttachments
+                  entityType="PURCHASE_ORDER"
+                  entityId={detailPO.id}
+                  canUpload={canCreatePO}
+                />
+                {isPending(detailPO.status) && detailPO.requiredApproverRole && userRoleUpper !== "SUPER_ADMIN" && userRoleUpper !== String(detailPO.requiredApproverRole).toUpperCase() && (
+                  <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
+                    Your role cannot approve this amount. Another approver must review it.
+                  </p>
+                )}
+                {detailPO.status?.toLowerCase().includes("approved") &&
+                  !detailPO.status?.toLowerCase().includes("pending") && (
+                  <WorkflowNextStep
+                    message="PO approved — log delivery and receipt next."
+                    href={`/deliveries?poId=${detailPO.id}`}
+                    linkLabel="Receive"
+                  />
+                )}
+              </div>
+            )}
+            <DialogFooter className="flex-wrap gap-2">
+            {canAcknowledge && detailPO?.status === "Approved" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-8"
+                disabled={acknowledgingId === detailPO.id}
+                onClick={async () => {
+                  setAcknowledgingId(detailPO.id);
+                  try {
+                    await poApi.acknowledge(detailPO.id);
+                    toast({ title: "Acknowledged", description: "Order acknowledged." });
+                    loadPurchaseOrders(currentPage);
+                    setDetailPO(null);
+                  } catch (err) {
+                    toast({
+                      title: "Error",
+                      description: err instanceof Error ? err.message : "Acknowledge failed",
+                      variant: "destructive",
+                    });
+                  } finally {
+                    setAcknowledgingId(null);
+                  }
+                }}
+              >
+                Acknowledge
+              </Button>
+            )}
+            {canLogDelivery &&
+              detailPO &&
+              (detailPO.status?.toLowerCase().includes("approved") ||
+                detailPO.status?.toLowerCase() === "delivered" ||
+                detailPO.status?.toLowerCase() === "acknowledged") && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs h-8"
+                onClick={() => {
+                  setDeliveryPOId(detailPO.id);
+                  setDeliveryDialogOpen(true);
+                }}
+              >
+                <Truck className="mr-1.5 h-3.5 w-3.5" /> Log delivery
+              </Button>
+            )}
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/deliveries?poId=${detailPO?.id}`}>Deliveries</Link>
             </Button>
-          </div>
-        )}
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/invoices?poId=${detailPO?.id}`}>Invoices</Link>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setDetailPO(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-        {(() => {
-          const pendingCount = orders.filter(o => isPending(o.status)).length;
-          const approvedCount = orders.filter(o => o.status?.toLowerCase().includes("approved") && !o.status?.toLowerCase().includes("pending")).length;
-          const deliveredCount = orders.filter(o => o.status?.toLowerCase() === "delivered").length;
-          return (
-            <div className="grid grid-cols-2 md:grid-cols-4 divide-x divide-gray-200 border border-gray-200 rounded">
-              {[
-                { label: "Total Orders", value: orders.length, sub: "All purchase orders", icon: ShoppingCart },
-                { label: "Awaiting Approval", value: pendingCount, sub: pendingCount > 0 ? "Needs manager review" : "All reviewed", icon: Clock },
-                { label: "Approved", value: approvedCount, sub: "Ready to fulfill", icon: Package },
-                { label: "Delivered", value: deliveredCount, sub: "Completed orders", icon: CheckCircle2 },
-              ].map(({ label, value, sub, icon: Icon }) => (
-                <div key={label} className="px-4 py-3 flex items-center gap-3">
-                  <Icon className="h-4 w-4 text-gray-400 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wide">{label}</p>
-                    {loading ? <div className="h-5 w-10 bg-gray-100 rounded animate-pulse mt-0.5" /> : <p className="text-xl font-semibold text-gray-900 mt-0.5">{value}</p>}
-                    {!loading && <p className="text-[10px] text-gray-400 mt-0.5">{sub}</p>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          );
-        })()}
-
-        <Tabs defaultValue="all">
-          <TabsList>
-            <TabsTrigger value="all">All Orders</TabsTrigger>
-            <TabsTrigger value="processing">Processing</TabsTrigger>
-            <TabsTrigger value="shipped">Shipped</TabsTrigger>
-            <TabsTrigger value="delivered">Delivered</TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="all">
-            <div className="border border-gray-200 rounded overflow-hidden">
-              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-                <p className="text-sm font-medium text-gray-700">All Orders</p>
-                <div className="flex gap-2">
-                  <div className="relative">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
-                    <Input
-                      type="search"
-                      placeholder="Search orders..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="pl-8 w-[200px] h-8 text-xs border-gray-200"
-                    />
-                  </div>
-                  <Select value={statusFilter} onValueChange={setStatusFilter}>
-                    <SelectTrigger className="h-8 text-xs w-[130px]">
-                      <SelectValue placeholder="Filter" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="ALL">All Statuses</SelectItem>
-                      <SelectItem value="Approved">Approved</SelectItem>
-                      <SelectItem value="Pending Approval">Pending</SelectItem>
-                      <SelectItem value="Rejected">Rejected</SelectItem>
-                      <SelectItem value="Shipped">Shipped / In Transit</SelectItem>
-                      <SelectItem value="Delivered">Delivered</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div>
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Order</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Vendor</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Amount</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Status</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Date</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Delivery</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2 text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {loading ? (
-                      <TableRow><TableCell colSpan={7} className="text-center py-12">
-                        <Loader2 className="h-5 w-5 animate-spin mx-auto text-gray-400" />
-                      </TableCell></TableRow>
-                    ) : filteredOrders.length === 0 ? (
-                      <TableRow><TableCell colSpan={7} className="text-center py-12">
-                        <Package className="h-6 w-6 text-gray-300 mx-auto mb-2" />
-                        <p className="text-xs font-medium text-gray-500">No orders found.</p>
-                        <p className="text-[10px] text-gray-400 mt-0.5">Approved purchase orders from Procurement appear here for fulfillment tracking.</p>
-                      </TableCell></TableRow>
-                    ) : filteredOrders.map((order) => (
-                      <TableRow key={order.id} className="hover:bg-gray-50 transition-colors cursor-pointer" onClick={() => setDetailOrder(order)}>
-                        <TableCell className="py-2.5">
-                          <p className="text-xs font-medium font-mono">{order.poNumber}</p>
-                          {order.description && <p className="text-[10px] text-gray-400 truncate max-w-[140px]">{order.description}</p>}
-                        </TableCell>
-                        <TableCell className="text-xs text-gray-600 py-2.5">{order.companyName || "N/A"}</TableCell>
-                        <TableCell className="text-xs font-semibold text-gray-900 py-2.5">${order.totalAmount?.toLocaleString() || 0}</TableCell>
-                        <TableCell className="py-2.5">
-                          {(() => {
-                            const s = order.status?.toLowerCase() || "";
-                            const cls = s === "delivered" ? "bg-emerald-100 text-emerald-700"
-                              : (s.includes("approved") && !s.includes("pending")) ? "bg-emerald-100 text-emerald-700"
-                              : (s.includes("pending") || s === "draft") ? "bg-amber-100 text-amber-700"
-                              : s.includes("rejected") ? "bg-red-100 text-red-700"
-                              : "bg-gray-100 text-gray-600";
-                            return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>{order.status}</span>;
-                          })()}
-                        </TableCell>
-                        <TableCell className="text-[10px] text-gray-500 py-2.5">
-                          {order.createdAt ? daysAgo(order.createdAt) : "—"}
-                        </TableCell>
-                        <TableCell className="text-[10px] text-gray-500 py-2.5">
-                          {order.deliveryDate ? new Date(order.deliveryDate).toLocaleDateString() : "—"}
-                        </TableCell>
-                        <TableCell className="py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
-                                <MoreHorizontal className="h-3.5 w-3.5" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="text-xs">
-                              <DropdownMenuLabel className="text-xs">Actions</DropdownMenuLabel>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem className="text-xs" onClick={() => setDetailOrder(order)}>View Details</DropdownMenuItem>
-                              <DropdownMenuItem
-                                className="text-xs"
-                                onClick={async () => {
-                                  try {
-                                    await poApi.downloadPdf(order.id, `${order.poNumber || "PO"}.pdf`);
-                                  } catch (err) {
-                                    toast({
-                                      title: "Download failed",
-                                      description: err instanceof Error ? err.message : "Could not download PDF",
-                                      variant: "destructive",
-                                    });
-                                  }
-                                }}
-                              >
-                                <Download className="mr-1.5 h-3.5 w-3.5" /> Download PDF
-                              </DropdownMenuItem>
-                              {canAcknowledge && order.status === "Approved" && (
-                                <DropdownMenuItem
-                                  className="text-xs"
-                                  disabled={acknowledgingId === order.id}
-                                  onClick={() => handleAcknowledge(order.id)}
-                                >
-                                  Acknowledge Order
-                                </DropdownMenuItem>
-                              )}
-                              {canLogDelivery && (order.status?.toLowerCase().includes("approved") || order.status?.toLowerCase() === "delivered") && (
-                                <DropdownMenuItem className="text-xs" onClick={() => { setDeliveryPOId(order.id); setDeliveryDialogOpen(true); }}>
-                                  Log Delivery Receipt
-                                </DropdownMenuItem>
-                              )}
-                              {order.trackingNumber && (
-                                <DropdownMenuItem className="text-xs" onClick={() => {
-                                  navigator.clipboard.writeText(order.trackingNumber!).catch(() => {});
-                                  toast({ title: "Tracking Number Copied", description: order.trackingNumber });
-                                }}>
-                                  Copy Tracking
-                                </DropdownMenuItem>
-                              )}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-              <PaginationControls
-                page={currentPage}
-                totalPages={totalPages}
-                totalElements={totalElements}
-                size={PAGE_SIZE}
-                onPageChange={(p) => setCurrentPage(p)}
-                loading={loading}
+      <Dialog open={coDialogOpen} onOpenChange={(o) => { setCoDialogOpen(o); if (!o) setCoTargetPO(null); }}>
+        <DialogContent className="sm:max-w-[480px] rounded">
+          <DialogHeader>
+            <DialogTitle className="text-sm font-semibold">Change Order — {coTargetPO?.poNumber}</DialogTitle>
+            <DialogDescription className="text-xs">
+              Propose an amendment to this purchase order. Submitting sends it for approval immediately.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateChangeOrder} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">Reason *</Label>
+              <Textarea
+                value={coForm.reason}
+                onChange={(e) => setCoForm({ ...coForm, reason: e.target.value })}
+                placeholder="Why is this PO changing?"
+                rows={2}
+                required
+                className="text-xs border-gray-200 resize-none"
               />
             </div>
-          </TabsContent>
-
-          <TabsContent value="processing">
-            <div className="border border-gray-200 rounded overflow-hidden">
-              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-                <p className="text-sm font-medium text-gray-700">Processing Orders</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">New Total Amount</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={coForm.proposedTotalAmount}
+                  onChange={(e) => setCoForm({ ...coForm, proposedTotalAmount: e.target.value })}
+                  placeholder={coTargetPO ? String(coTargetPO.totalAmount) : "0.00"}
+                  className="h-8 text-xs border-gray-200"
+                />
               </div>
-              <div>
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Order</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Vendor</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Amount</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Status</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {orders.filter(o => isPending(o.status) || o.status?.toLowerCase() === "processing").length === 0 ? (
-                      <TableRow><TableCell colSpan={4} className="text-center py-10">
-                        <Clock className="h-5 w-5 text-gray-300 mx-auto mb-2" />
-                        <p className="text-xs text-gray-500">No orders currently processing.</p>
-                      </TableCell></TableRow>
-                    ) : orders.filter(o => isPending(o.status) || o.status?.toLowerCase() === "processing").map((order) => (
-                      <TableRow key={order.id} className="hover:bg-gray-50 transition-colors cursor-pointer" onClick={() => setDetailOrder(order)}>
-                        <TableCell className="py-2.5">
-                          <p className="text-xs font-medium font-mono">{order.poNumber}</p>
-                          {order.createdAt && <p className="text-[10px] text-gray-400">{daysAgo(order.createdAt)}</p>}
-                        </TableCell>
-                        <TableCell className="text-xs text-gray-600 py-2.5">{order.companyName || "N/A"}</TableCell>
-                        <TableCell className="text-xs font-semibold text-gray-900 py-2.5">${order.totalAmount?.toLocaleString() || 0}</TableCell>
-                        <TableCell className="py-2.5">
-                          {(() => {
-                            const s = order.status?.toLowerCase() || "";
-                            const cls = s === "delivered" ? "bg-emerald-100 text-emerald-700"
-                              : (s.includes("approved") && !s.includes("pending")) ? "bg-emerald-100 text-emerald-700"
-                              : (s.includes("pending") || s === "draft") ? "bg-amber-100 text-amber-700"
-                              : s.includes("rejected") ? "bg-red-100 text-red-700"
-                              : "bg-gray-100 text-gray-600";
-                            return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>{order.status}</span>;
-                          })()}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">New Expected Delivery</Label>
+                <Input
+                  type="date"
+                  value={coForm.proposedExpectedDeliveryDate}
+                  onChange={(e) => setCoForm({ ...coForm, proposedExpectedDeliveryDate: e.target.value })}
+                  className="h-8 text-xs border-gray-200"
+                />
               </div>
             </div>
-          </TabsContent>
-
-          <TabsContent value="shipped">
-            <div className="border border-gray-200 rounded overflow-hidden">
-              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-                <p className="text-sm font-medium text-gray-700">Shipped Orders</p>
-              </div>
-              <div>
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Order</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Vendor</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Amount</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Tracking</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {orders.filter(o => o.status?.toLowerCase() === "shipped" || o.status?.toLowerCase() === "in_transit" || o.deliveryStatus?.toLowerCase() === "shipped").length === 0 ? (
-                      <TableRow><TableCell colSpan={4} className="text-center py-10">
-                        <Truck className="h-5 w-5 text-gray-300 mx-auto mb-2" />
-                        <p className="text-xs text-gray-500">No orders currently in transit.</p>
-                      </TableCell></TableRow>
-                    ) : orders.filter(o => o.status?.toLowerCase() === "shipped" || o.status?.toLowerCase() === "in_transit" || o.deliveryStatus?.toLowerCase() === "shipped").map((order) => (
-                      <TableRow key={order.id} className="hover:bg-gray-50 transition-colors cursor-pointer" onClick={() => setDetailOrder(order)}>
-                        <TableCell className="py-2.5">
-                          <p className="text-xs font-medium font-mono">{order.poNumber}</p>
-                          {order.createdAt && <p className="text-[10px] text-gray-400">{daysAgo(order.createdAt)}</p>}
-                        </TableCell>
-                        <TableCell className="text-xs text-gray-600 py-2.5">{order.companyName || "N/A"}</TableCell>
-                        <TableCell className="text-xs font-semibold text-gray-900 py-2.5">${order.totalAmount?.toLocaleString() || 0}</TableCell>
-                        <TableCell className="text-xs text-gray-500 py-2.5 font-mono">
-                          {order.trackingNumber || <span className="text-gray-400">No tracking</span>}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">New Cost Center</Label>
+              <Input
+                value={coForm.proposedCostCenter}
+                onChange={(e) => setCoForm({ ...coForm, proposedCostCenter: e.target.value })}
+                placeholder="Leave blank to keep current"
+                className="h-8 text-xs border-gray-200"
+              />
             </div>
-          </TabsContent>
-
-          <TabsContent value="delivered">
-            <div className="border border-gray-200 rounded overflow-hidden">
-              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
-                <p className="text-sm font-medium text-gray-700">Delivered Orders</p>
-              </div>
-              <div>
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Order</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Vendor</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Amount</TableHead>
-                      <TableHead className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide py-2">Delivered</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {orders.filter(o => o.status?.toLowerCase() === "delivered" || o.deliveryStatus?.toLowerCase() === "delivered").length === 0 ? (
-                      <TableRow><TableCell colSpan={4} className="text-center py-10">
-                        <CheckCircle2 className="h-5 w-5 text-gray-300 mx-auto mb-2" />
-                        <p className="text-xs text-gray-500">No deliveries completed yet.</p>
-                      </TableCell></TableRow>
-                    ) : orders.filter(o => o.status?.toLowerCase() === "delivered" || o.deliveryStatus?.toLowerCase() === "delivered").map((order) => (
-                      <TableRow key={order.id} className="hover:bg-gray-50 transition-colors cursor-pointer" onClick={() => setDetailOrder(order)}>
-                        <TableCell className="py-2.5">
-                          <p className="text-xs font-medium font-mono">{order.poNumber}</p>
-                        </TableCell>
-                        <TableCell className="text-xs text-gray-600 py-2.5">{order.companyName || "N/A"}</TableCell>
-                        <TableCell className="text-xs font-semibold text-gray-900 py-2.5">${order.totalAmount?.toLocaleString() || 0}</TableCell>
-                        <TableCell className="text-[10px] text-gray-500 py-2.5">
-                          {order.deliveryDate ? new Date(order.deliveryDate).toLocaleDateString() : "—"}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </div>
-          </TabsContent>
-        </Tabs>
-      </div>
+            <DialogFooter className="gap-2 sm:gap-0 pt-1">
+              <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={() => setCoDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" className="h-8 text-xs" disabled={coSaving}>
+                {coSaving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Submit Change Order
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <DeliveryDialog
         open={deliveryDialogOpen}
         onOpenChange={setDeliveryDialogOpen}
-        onSuccess={loadOrders}
         prefilledPoId={deliveryPOId}
+        onSuccess={() => {
+          setDeliveryDialogOpen(false);
+          loadPurchaseOrders(currentPage);
+        }}
       />
-
-      {/* Order Detail Dialog */}
-      <Dialog open={!!detailOrder} onOpenChange={(o) => !o && setDetailOrder(null)}>
-        <DialogContent className="sm:max-w-[500px] rounded">
-          <DialogHeader>
-            <DialogTitle>{detailOrder?.poNumber}</DialogTitle>
-            <DialogDescription>Purchase Order Details</DialogDescription>
-          </DialogHeader>
-          {detailOrder && (
-            <div className="space-y-3 py-2 text-sm">
-              <div className="grid grid-cols-2 gap-3">
-                <div><p className="text-xs text-gray-500">Status</p>
-                  {(() => {
-                    const s = detailOrder.status?.toLowerCase() || "";
-                    const cls = s === "delivered" ? "bg-emerald-100 text-emerald-700"
-                      : (s.includes("approved") && !s.includes("pending")) ? "bg-emerald-100 text-emerald-700"
-                      : (s.includes("pending") || s === "draft") ? "bg-amber-100 text-amber-700"
-                      : s.includes("rejected") ? "bg-red-100 text-red-700"
-                      : "bg-gray-100 text-gray-600";
-                    return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium mt-0.5 ${cls}`}>{detailOrder.status}</span>;
-                  })()}
-                </div>
-                <div><p className="text-xs text-gray-500">Vendor</p>
-                  <p className="font-medium">{detailOrder.companyName || "N/A"}</p></div>
-                <div><p className="text-xs text-gray-500">Total Amount</p>
-                  <p className="font-medium text-lg">${detailOrder.totalAmount?.toLocaleString()}</p></div>
-                <div><p className="text-xs text-gray-500">Order Date</p>
-                  <p className="font-medium">{detailOrder.createdAt ? new Date(detailOrder.createdAt).toLocaleDateString() : "—"}</p></div>
-                <div><p className="text-xs text-gray-500">Expected Delivery</p>
-                  <p className="font-medium">{detailOrder.deliveryDate ? new Date(detailOrder.deliveryDate).toLocaleDateString() : "—"}</p></div>
-                {detailOrder.trackingNumber && (
-                  <div><p className="text-xs text-gray-500">Tracking</p>
-                    <p className="font-medium font-mono text-xs">{detailOrder.trackingNumber}</p></div>
-                )}
-              </div>
-              {(detailOrder.description || detailOrder.title) && (
-                <div><p className="text-xs text-gray-500">Description</p>
-                  <p className="mt-0.5 text-gray-700">{detailOrder.description || detailOrder.title}</p></div>
-              )}
-              {canLogDelivery &&
-                (detailOrder.status?.toLowerCase().includes("approved") ||
-                  detailOrder.status?.toLowerCase() === "delivered") && (
-                <WorkflowNextStep
-                  message="Record goods received against this purchase order."
-                  href={`/deliveries?poId=${detailOrder.id}`}
-                  linkLabel="Log Delivery"
-                  variant="blue"
-                />
-              )}
-              {(detailOrder.status?.toLowerCase() === "delivered" ||
-                detailOrder.deliveryStatus?.toLowerCase() === "delivered") && (
-                <WorkflowNextStep
-                  message="Delivery complete — validate vendor invoice (3-way match)."
-                  href={`/invoices?poId=${detailOrder.id}`}
-                  linkLabel="Invoices"
-                />
-              )}
-            </div>
-          )}
-          <DialogFooter className="gap-2 sm:gap-0">
-            {canAcknowledge && detailOrder?.status === "Approved" && (
-              <Button
-                size="sm"
-                className="text-xs"
-                disabled={acknowledgingId === detailOrder.id}
-                onClick={() => handleAcknowledge(detailOrder.id)}
-              >
-                {acknowledgingId === detailOrder.id && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                Acknowledge Order
-              </Button>
-            )}
-            {canLogDelivery && detailOrder && (
-              <Button
-                size="sm"
-                className="text-xs"
-                onClick={() => {
-                  setDeliveryPOId(detailOrder.id);
-                  setDeliveryDialogOpen(true);
-                  setDetailOrder(null);
-                }}
-              >
-                Log Delivery Here
-              </Button>
-            )}
-            <Button variant="outline" onClick={() => setDetailOrder(null)}>Close</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </DashboardLayout>
     </RequireAccess>
   );

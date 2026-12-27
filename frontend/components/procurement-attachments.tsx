@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { attachmentApi, type AttachmentDto } from "@/lib/api";
+import { attachmentApi, workflowApi, type AttachmentDto } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Loader2, Paperclip, Download, Trash2, FileText } from "lucide-react";
+import { OfficialDocumentIssueDialog } from "@/components/official-document-issue-dialog";
 
 interface ProcurementAttachmentsProps {
   /** REQUISITION | PURCHASE_ORDER | CHANGE_ORDER */
@@ -34,6 +35,9 @@ export function ProcurementAttachments({
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [issuing, setIssuing] = useState(false);
+  const [canIssueLetter, setCanIssueLetter] = useState(false);
+  const [issueBinding, setIssueBinding] = useState<{ templateKey?: string; stampKey?: string; transitionId?: number }>({});
 
   const load = useCallback(async () => {
     if (entityId == null) return;
@@ -55,6 +59,12 @@ export function ProcurementAttachments({
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    workflowApi.listDefinitions()
+      .then(definitions => { const transition = definitions.find(def => def.active !== false && def.entityType === entityType)?.transitions?.find(item => item.actionKey === "ISSUE_LETTER"); setCanIssueLetter(Boolean(transition)); setIssueBinding({ templateKey: transition?.templateKey, stampKey: transition?.stampKey, transitionId: transition?.id }); })
+      .catch(() => { setCanIssueLetter(false); setIssueBinding({}); });
+  }, [entityType]);
 
   async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -130,6 +140,9 @@ export function ProcurementAttachments({
           <Paperclip className="h-3.5 w-3.5" />
           Attachments {files.length > 0 && `(${files.length})`}
         </p>
+        {canIssueLetter && <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => setIssuing(true)}>
+          <FileText className="mr-1 h-3.5 w-3.5" /> Issue letter
+        </Button>}
         {canUpload && (
           <>
             <input
@@ -152,6 +165,7 @@ export function ProcurementAttachments({
           </>
         )}
       </div>
+      <OfficialDocumentIssueDialog open={issuing} onOpenChange={setIssuing} entityType={entityType} entityId={Number(entityId)} {...issueBinding} />
 
       {loading ? (
         <div className="flex justify-center py-3">

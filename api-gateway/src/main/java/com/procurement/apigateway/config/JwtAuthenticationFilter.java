@@ -32,6 +32,9 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         "/api/auth/register",
         "/api/auth/forgot-password",
         "/api/auth/reset-password",
+        "/api/procurement/punchout/site",
+        "/api/procurement/punchout/orderMessage",
+        "/api/procurement/punchout/cxml",
         "/swagger-ui",
         "/v3/api-docs",
         "/actuator"

@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { rfqApi, requisitionApi, vendorApi } from "@/lib/api";
+import { formatMoney } from "@/lib/format";
 import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, CheckCircle2 } from "lucide-react";
@@ -22,6 +23,7 @@ interface RFQDialogProps {
   initialSplit?: {
     estimatedValue?: number;
     totalQuantityAllocated?: number;
+    allocationIds?: number[];
     items?: Array<{ category?: string; quantity?: number }>;
   } | null;
   initialData?: {
@@ -51,6 +53,7 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
     categoryId: "",
     expectedQuantity: "",
     sourcingType: "RFQ",
+    sealedBidding: false,
   });
 
   const isEditing = !!initialData?.id;
@@ -73,6 +76,7 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
         categoryId: String(initialData.categoryId || ""),
         expectedQuantity: String(initialData.expectedQuantity || ""),
         sourcingType: initialData.sourcingType || "RFQ",
+        sealedBidding: !!(initialData as any).sealedBidding,
       });
       setSelectedReqId("");
       return;
@@ -80,7 +84,7 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
 
     setFormData({
       title: "", description: "", deadline: "", estimatedValue: "",
-      categoryId: "", expectedQuantity: "", sourcingType: "RFQ",
+      categoryId: "", expectedQuantity: "", sourcingType: "RFQ", sealedBidding: false,
     });
     setSelectedReqId("");
     const { user, roleFamily } = useAuthStore.getState();
@@ -153,16 +157,41 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
         deadline: new Date(formData.deadline).toISOString(),
         requisitionId: selectedReqId ? parseInt(selectedReqId) : undefined,
         sourcingType: formData.sourcingType || "RFQ",
+        sealedBidding: formData.sourcingType === "AUCTION" ? !!formData.sealedBidding : false,
       };
       if (isEditing) {
         await rfqApi.update(initialData!.id, payload);
         toast({ title: "RFQ updated", description: "Request for quotation has been updated." });
       } else {
-        await rfqApi.create(payload);
+        const created = await rfqApi.create(payload) as any;
+        const rfqId = Number(created?.rfqId ?? created?.id);
+        const allocationIds = initialSplit?.allocationIds?.filter((id) => Number.isFinite(id)) ?? [];
+        if (rfqId && selectedReqId && allocationIds.length > 0) {
+          try {
+            await requisitionApi.linkAllocationsToRfq(selectedReqId, {
+              rfqId,
+              allocationIds,
+            });
+          } catch (linkErr) {
+            toast({
+              title: "RFQ created — link pending",
+              description: linkErr instanceof Error
+                ? linkErr.message
+                : "Could not link split allocations to this RFQ.",
+              variant: "destructive",
+            });
+          }
+        }
         toast({
           title: `${formData.sourcingType || "RFQ"} created`,
           description: formData.sourcingType === "RFI"
             ? "Request for information published to vendors."
+            : formData.sourcingType === "AUCTION"
+            ? (formData.sealedBidding
+              ? "Sealed reverse auction opened — competing prices stay hidden until close."
+              : "Reverse auction opened — vendors can revise bids downward until the deadline.")
+            : allocationIds.length > 0
+            ? "Sourcing event linked to split requisition lines."
             : "Request for quotation sent to vendors.",
         });
       }
@@ -170,7 +199,7 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
       onOpenChange(false);
       setFormData({
         title: "", description: "", deadline: "", estimatedValue: "",
-        categoryId: "", expectedQuantity: "", sourcingType: "RFQ",
+        categoryId: "", expectedQuantity: "", sourcingType: "RFQ", sealedBidding: false,
       });
       setSelectedReqId("");
     } catch (error) {
@@ -211,9 +240,27 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
                 <SelectItem value="RFQ">RFQ — commercial quotation</SelectItem>
                 <SelectItem value="RFI">RFI — information only</SelectItem>
                 <SelectItem value="RFP">RFP — proposal</SelectItem>
+                <SelectItem value="AUCTION">Auction — reverse price bidding</SelectItem>
               </SelectContent>
             </Select>
           </div>
+
+          {formData.sourcingType === "AUCTION" && !isEditing && (
+            <label className="flex items-start gap-2 rounded border border-gray-100 px-2.5 py-2 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={formData.sealedBidding}
+                onChange={(e) => setFormData({ ...formData, sealedBidding: e.target.checked })}
+              />
+              <span>
+                <span className="text-xs font-medium block">Sealed bidding</span>
+                <span className="text-[10px] text-gray-500">
+                  Hide competing prices until you close the event (or open an unsealed next round).
+                </span>
+              </span>
+            </label>
+          )}
 
           {!isEditing && requisitions.length > 0 && (
             <div className="space-y-1.5">
@@ -226,7 +273,7 @@ export function RFQDialog({ open, onOpenChange, onSuccess, initialRequisitionId,
                   <SelectItem value="__none__">— None —</SelectItem>
                   {requisitions.map((req: any) => (
                     <SelectItem key={req.requisitionId} value={String(req.requisitionId)}>
-                      {req.requisitionNumber} — {req.department} (${req.estimatedBudget?.toLocaleString()})
+                      {req.requisitionNumber} — {req.department} ({formatMoney(req.estimatedBudget)})
                     </SelectItem>
                   ))}
                 </SelectContent>

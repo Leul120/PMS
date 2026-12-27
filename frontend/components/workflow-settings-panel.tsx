@@ -7,6 +7,7 @@ import {
   type WorkflowDefinitionDto,
   type WorkflowStepDto,
 } from "@/lib/api";
+import { formatMoney as formatMoneyLib } from "@/lib/format";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,7 +36,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const ENTITY_META: Record<
+const KNOWN_ENTITY_META: Record<
   string,
   {
     title: string;
@@ -68,7 +69,15 @@ const ENTITY_META: Record<
   },
 };
 
-const ENTITY_ORDER = ["REQUISITION", "PURCHASE_ORDER", "INVENTORY_ADJUSTMENT"];
+function entityMeta(entityType: string) {
+  return KNOWN_ENTITY_META[entityType] || {
+    title: entityType.replace(/_/g, " "),
+    description: "Tenant-defined workflow. Configure its approval chain, thresholds, and SLA rules.",
+    amountHint: "Optional. Leave blank when every amount requires this workflow.",
+    icon: Package,
+    defaultMode: "" as "SEQUENTIAL" | "TIER" | "PARALLEL" | "",
+  };
+}
 
 function emptyStep(order: number, defaultRole = ""): WorkflowStepDto {
   return {
@@ -94,14 +103,14 @@ function normalizeDefinition(def: WorkflowDefinitionDto, defaultRole = ""): Work
       matchCategory: s.matchCategory || "",
       matchCostCenter: s.matchCostCenter || "",
     }));
-  const defaultMode = ENTITY_META[def.entityType]?.defaultMode || "TIER";
+  const defaultMode = entityMeta(def.entityType).defaultMode;
   return {
     ...def,
-    name: def.name || ENTITY_META[def.entityType]?.title || def.entityType,
+    name: def.name || entityMeta(def.entityType).title || def.entityType,
     active: def.active !== false,
     approvalMode: (def.approvalMode === "SEQUENTIAL" || def.approvalMode === "TIER" || def.approvalMode === "PARALLEL"
       ? def.approvalMode
-      : defaultMode) as "SEQUENTIAL" | "TIER" | "PARALLEL",
+      : defaultMode) as "SEQUENTIAL" | "TIER" | "PARALLEL" | "",
     autoApproveBelowAmount: def.autoApproveBelowAmount ?? undefined,
     remindAfterHours: def.remindAfterHours ?? undefined,
     escalateAfterHours: def.escalateAfterHours ?? undefined,
@@ -111,11 +120,7 @@ function normalizeDefinition(def: WorkflowDefinitionDto, defaultRole = ""): Work
 }
 
 function formatMoney(n: number) {
-  return new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(n);
+  return formatMoneyLib(n, null, { maximumFractionDigits: 0 });
 }
 
 /** Preview who acts at a sample amount for the configured mode. */
@@ -179,7 +184,8 @@ export function WorkflowSettingsPanel() {
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [selectedType, setSelectedType] = useState("REQUISITION");
+  const [selectedType, setSelectedType] = useState("");
+  const [newEntityType, setNewEntityType] = useState("");
   const [drafts, setDrafts] = useState<Record<string, WorkflowDefinitionDto>>({});
   const [baseline, setBaseline] = useState<Record<string, string>>({});
   const [simulateAmount, setSimulateAmount] = useState("25000");
@@ -194,28 +200,16 @@ export function WorkflowSettingsPanel() {
       ]);
       const fromRbac = (rbac?.roles || []).map((r) => r.roleName).filter(Boolean);
       setRoleOptions(fromRbac);
-      const defaultRole = fromRbac[0] || "";
-
       const next: Record<string, WorkflowDefinitionDto> = {};
       const nextBaseline: Record<string, string> = {};
-      for (const type of ENTITY_ORDER) {
-        const found = (defs || []).find((d) => d.entityType === type);
-        const normalized = normalizeDefinition(
-          found || {
-            entityType: type,
-            name: ENTITY_META[type].title,
-            active: true,
-            approvalMode: ENTITY_META[type].defaultMode,
-            steps: [emptyStep(1, defaultRole)],
-          },
-          defaultRole
-        );
-        next[type] = normalized;
-        nextBaseline[type] = JSON.stringify(normalized);
+      for (const definition of defs || []) {
+        const normalized = normalizeDefinition(definition);
+        next[definition.entityType] = normalized;
+        nextBaseline[definition.entityType] = JSON.stringify(normalized);
       }
       setDrafts(next);
       setBaseline(nextBaseline);
-      setSelectedType((prev) => (next[prev] ? prev : ENTITY_ORDER[0]));
+      setSelectedType((prev) => (next[prev] ? prev : Object.keys(next)[0] || ""));
     } catch (err) {
       toast({
         title: "Failed to load workflows",
@@ -233,7 +227,7 @@ export function WorkflowSettingsPanel() {
   }, []);
 
   const draft = drafts[selectedType];
-  const meta = ENTITY_META[selectedType];
+  const meta = entityMeta(selectedType);
   const dirty = draft ? JSON.stringify(draft) !== baseline[selectedType] : false;
   const isSequential = draft?.approvalMode === "SEQUENTIAL";
   const isParallel = draft?.approvalMode === "PARALLEL";
@@ -261,6 +255,22 @@ export function WorkflowSettingsPanel() {
     const steps = [...(draft.steps || [])];
     steps.push(emptyStep(steps.length + 1, roleOptions[0] || ""));
     updateDraft({ steps });
+  };
+
+  const createWorkflow = () => {
+    const entityType = newEntityType.trim().toUpperCase().replace(/\s+/g, "_");
+    if (!entityType || drafts[entityType]) return;
+    const draft: WorkflowDefinitionDto = {
+      entityType,
+      name: entityMeta(entityType).title,
+      active: false,
+      approvalMode: "",
+      steps: [emptyStep(1)],
+    };
+    setDrafts((previous) => ({ ...previous, [entityType]: draft }));
+    setBaseline((previous) => ({ ...previous, [entityType]: "" }));
+    setSelectedType(entityType);
+    setNewEntityType("");
   };
 
   const removeStep = (index: number) => {
@@ -332,10 +342,28 @@ export function WorkflowSettingsPanel() {
     }
   };
 
-  if (loading || !draft || !meta) {
+  if (loading) {
     return (
       <div className="flex h-72 items-center justify-center rounded-lg border border-border bg-card">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!draft) {
+    return (
+      <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center">
+        <h2 className="text-sm font-semibold text-foreground">No workflows configured</h2>
+        <p className="mx-auto mt-2 max-w-lg text-xs text-muted-foreground">
+          Workflows are created by your organisation. Nothing is pre-seeded or assumed.
+        </p>
+        <div className="mx-auto mt-5 flex max-w-md gap-2">
+          <Input value={newEntityType} onChange={(event) => setNewEntityType(event.target.value)}
+            placeholder="Business document type, e.g. TENDER_AWARD" className="h-9 text-xs" />
+          <Button type="button" size="sm" onClick={createWorkflow} disabled={!newEntityType.trim()}>
+            <Plus className="mr-1 h-3.5 w-3.5" /> Create
+          </Button>
+        </div>
       </div>
     );
   }
@@ -364,10 +392,11 @@ export function WorkflowSettingsPanel() {
       </div>
 
       <div className="flex gap-2 overflow-x-auto border-b border-border px-4 py-3">
-        {ENTITY_ORDER.map((type) => {
+        {Object.keys(drafts).map((type) => {
           const selected = type === selectedType;
           const d = drafts[type];
-          const TypeIcon = ENTITY_META[type].icon;
+          const typeMeta = entityMeta(type);
+          const TypeIcon = typeMeta.icon;
           return (
             <button
               key={type}
@@ -390,7 +419,7 @@ export function WorkflowSettingsPanel() {
               </span>
               <span className="min-w-0">
                 <span className="block text-xs font-semibold text-foreground">
-                  {ENTITY_META[type].title}
+                  {typeMeta.title}
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
                   {d?.approvalMode === "SEQUENTIAL"
@@ -404,6 +433,14 @@ export function WorkflowSettingsPanel() {
             </button>
           );
         })}
+        <div className="flex min-w-[230px] items-center gap-2 rounded-lg border border-dashed border-border px-2">
+          <Input value={newEntityType} onChange={(event) => setNewEntityType(event.target.value)}
+            placeholder="New document type" className="h-8 border-0 bg-transparent text-xs shadow-none" />
+          <Button type="button" size="sm" variant="ghost" className="h-8 px-2 text-xs"
+            onClick={createWorkflow} disabled={!newEntityType.trim()}>
+            <Plus className="mr-1 h-3.5 w-3.5" /> Add
+          </Button>
+        </div>
       </div>
 
       <div className="grid gap-0 lg:grid-cols-[1fr_280px]">

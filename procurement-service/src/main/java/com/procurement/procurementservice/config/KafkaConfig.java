@@ -55,4 +55,12 @@ public class KafkaConfig {
             .replicas(1)
             .build();
     }
+
+    @Bean
+    public NewTopic erpPoExportTopic() {
+        return TopicBuilder.name("erp.po.export")
+            .partitions(3)
+            .replicas(1)
+            .build();
+    }
 }

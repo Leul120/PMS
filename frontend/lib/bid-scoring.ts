@@ -15,6 +15,8 @@ export type NormalisedBid = {
   vendorId: string;
   vendorName: string;
   bidAmount: number;
+  amountSealed?: boolean;
+  priceRank?: number;
   deliveryDays?: number;
   deliveryTime: string;
   status?: string;
@@ -33,19 +35,22 @@ export type BidScoreBreakdown = {
 
 export function normaliseBid(b: Record<string, unknown>, vendorName?: string): NormalisedBid {
   const deliveryDays = b.deliveryDays != null ? Number(b.deliveryDays) : undefined;
+  const sealed = !!b.amountSealed;
   return {
     id: String(b.id || b.bidId),
     bidId: String(b.bidId || b.id),
     vendorId: String(b.vendorId),
     vendorName: String(b.vendorName || vendorName || `Vendor #${b.vendorId}`),
-    bidAmount: Number(b.bidAmount) || 0,
+    bidAmount: sealed ? 0 : Number(b.bidAmount) || 0,
+    amountSealed: sealed,
+    priceRank: b.priceRank != null ? Number(b.priceRank) : undefined,
     deliveryDays,
     deliveryTime:
       String(b.deliveryTime || "") ||
       (deliveryDays ? `${deliveryDays} days` : "—"),
     status: b.status ? String(b.status) : undefined,
-    score: Number(b.score ?? (b.totalScore != null ? Math.round(Number(b.totalScore)) : 0)) || 0,
-    qualityScore: b.qualityScore != null ? Math.round(Number(b.qualityScore)) : null,
+    score: sealed ? 0 : Number(b.score ?? (b.totalScore != null ? Math.round(Number(b.totalScore)) : 0)) || 0,
+    qualityScore: sealed ? null : (b.qualityScore != null ? Math.round(Number(b.qualityScore)) : null),
     proposalText: b.proposalText ? String(b.proposalText) : undefined,
   };
 }

@@ -17,7 +17,7 @@ public final class PermissionCatalog {
         "po:read", "po:create", "po:approve", "po:reject", "po:acknowledge", "po:change-order",
         "requisitions:create", "requisitions:approve", "requisitions:split",
         "deliveries:read", "deliveries:update",
-        "invoices:read", "invoices:create", "invoices:dispute", "invoices:mark-paid",
+        "invoices:read", "invoices:create", "invoices:dispute", "invoices:approve", "invoices:mark-paid", "payments:manage",
         "disputes:resolve", "three-way-match:validate",
         "scoring:read", "scoring:calculate",
         "inventory:read", "inventory:update", "inventory:adjust", "inventory:approve",
@@ -29,7 +29,8 @@ public final class PermissionCatalog {
         "contracts:read", "contracts:manage",
         "budgets:read", "budgets:manage",
         "policies:read", "policies:manage",
-        "attachments:manage"
+        "attachments:manage",
+        "integrations:read", "integrations:manage"
     );
 
     private static final List<String> VENDOR_BASE = List.of(
@@ -51,7 +52,7 @@ public final class PermissionCatalog {
             "po:read", "po:create", "po:change-order",
             "requisitions:create", "requisitions:split",
             "deliveries:read", "deliveries:update",
-            "invoices:read", "invoices:create", "invoices:dispute", "invoices:mark-paid",
+            "invoices:read", "invoices:create", "invoices:dispute", "invoices:approve", "invoices:mark-paid", "payments:manage",
             "disputes:resolve", "three-way-match:validate",
             "scoring:read", "scoring:calculate",
             "inventory:read", "inventory:update", "inventory:adjust",
@@ -60,13 +61,14 @@ public final class PermissionCatalog {
             "workflows:read",
             "contracts:read", "contracts:manage",
             "budgets:read", "budgets:manage",
-            "policies:read", "attachments:manage"
+            "policies:read", "attachments:manage",
+            "integrations:read"
         )),
         Map.entry("MANAGER", List.of(
             "vendors:read", "rfq:read", "bids:read",
             "po:read", "po:approve", "po:reject", "po:change-order",
             "requisitions:create", "requisitions:approve",
-            "deliveries:read", "invoices:read", "invoices:mark-paid",
+            "deliveries:read", "invoices:read", "invoices:approve", "invoices:mark-paid", "payments:manage",
             "scoring:read", "inventory:read", "inventory:approve",
             "analytics:read", "reports:view",
             "users:read",
@@ -86,7 +88,8 @@ public final class PermissionCatalog {
             "contracts:read", "contracts:manage",
             "budgets:read", "budgets:manage",
             "policies:read", "policies:manage",
-            "attachments:manage"
+            "attachments:manage",
+            "integrations:read", "integrations:manage"
         )),
         Map.entry("AUDITOR", List.of(
             "vendors:read", "rfq:read", "bids:read", "po:read",

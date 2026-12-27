@@ -37,6 +37,8 @@ public class DeliveryRequest {
     /** Expected/order quantity for short-shipment detection */
     private Integer quantityOrdered;
 
+    private String grnNumber;
+
     /** Optional line-level detail so inventory can reserve/receive by itemCode. */
     private List<DeliveryLineRequest> lines;
 }

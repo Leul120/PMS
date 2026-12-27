@@ -67,6 +67,8 @@ services:
     url: ${RFQ_SERVICE_URL:http://localhost:8083}
   vendor:
     url: ${VENDOR_SERVICE_URL:http://localhost:8082}
+  inventory:
+    url: ${INVENTORY_SERVICE_URL:http://localhost:8088}
 
 resilience4j:
   circuitbreaker:
@@ -81,11 +83,28 @@ resilience4j:
         baseConfig: default
       vendorService:
         baseConfig: default
+      inventoryService:
+        baseConfig: default
 
 jwt:
   secret: ${JWT_SECRET:procurement-default-secret-key-change-in-production-min32chars}
+
+app:
+  frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  public-api-url: ${PUBLIC_API_URL:http://localhost:8080}
+
 logging:
   level:
     com.procurement: INFO
+
+# AI-Synapse Configuration
+aisynapse:
+  core-url: ${AISYNAPSE_CORE_URL:http://localhost:8081}
+  kafka-bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092}
+  kafka-topic: synapse-events
+  repository-name: ${SYNAPSE_REPOSITORY_NAME:leul/pms}
+  environment: ${SYNAPSE_ENVIRONMENT:development}
+  transport: KAFKA
+  debug: ${SYNAPSE_DEBUG:false}
 
 

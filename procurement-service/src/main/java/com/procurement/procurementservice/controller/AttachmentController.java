@@ -32,9 +32,11 @@ public class AttachmentController {
             @RequestParam String entityType,
             @RequestParam Long entityId,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(required = false) String documentName) {
+            @RequestParam(required = false) String documentName,
+            @RequestParam(required = false) String documentCategory) {
         Long userId = (Long) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-        return ResponseEntity.ok(attachmentService.upload(entityType, entityId, file, documentName, userId));
+        return ResponseEntity.ok(attachmentService.upload(
+            entityType, entityId, file, documentName, documentCategory, userId));
     }
 
     @GetMapping("/{id}/file")

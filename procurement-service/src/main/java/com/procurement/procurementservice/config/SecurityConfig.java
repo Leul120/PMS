@@ -24,6 +24,7 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final IdempotencyFilter idempotencyFilter;
 
     private static final String SUPER = "ROLE_SUPER_ADMIN";
 
@@ -47,6 +48,8 @@ public class SecurityConfig {
                     .hasAnyAuthority("requisitions:create", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/procurement/requisitions/*/split")
                     .hasAnyAuthority("requisitions:split", "requisitions:create", "rfq:create", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/requisitions/*/allocations/link-rfq")
+                    .hasAnyAuthority("requisitions:split", "requisitions:create", "rfq:create", SUPER)
                 .requestMatchers(HttpMethod.PUT, "/api/procurement/requisitions/*")
                     .hasAnyAuthority("requisitions:create", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/procurement/requisitions")
@@ -58,6 +61,8 @@ public class SecurityConfig {
                     .hasAnyAuthority("po:approve", "po:reject", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/purchase-orders/*/acknowledge")
                     .hasAnyAuthority("po:acknowledge", "po:read", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/purchase-orders/*/cancel")
+                    .hasAnyAuthority("po:create", "po:approve", SUPER)
                 .requestMatchers(HttpMethod.POST, "/api/purchase-orders")
                     .hasAnyAuthority("po:create", SUPER)
                 .requestMatchers(HttpMethod.PUT, "/api/purchase-orders/*/status")
@@ -67,7 +72,7 @@ public class SecurityConfig {
 
                 .requestMatchers(HttpMethod.GET, "/api/procurement/contracts", "/api/procurement/contracts/**")
                     .hasAnyAuthority("contracts:read", "contracts:manage", SUPER)
-                .requestMatchers(HttpMethod.POST, "/api/procurement/contracts", "/api/procurement/contracts/*/activate", "/api/procurement/contracts/*/cancel")
+                .requestMatchers(HttpMethod.POST, "/api/procurement/contracts", "/api/procurement/contracts/*/activate", "/api/procurement/contracts/*/cancel", "/api/procurement/contracts/*/amend")
                     .hasAnyAuthority("contracts:manage", SUPER)
                 .requestMatchers(HttpMethod.PUT, "/api/procurement/contracts/*")
                     .hasAnyAuthority("contracts:manage", SUPER)
@@ -113,9 +118,34 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.DELETE, "/api/procurement/attachments/*")
                     .hasAnyAuthority("attachments:manage", "po:create", SUPER)
 
+                .requestMatchers(HttpMethod.GET, "/api/procurement/integrations/erp", "/api/procurement/integrations/erp/**")
+                    .hasAnyAuthority("integrations:read", "integrations:manage", "settings:read", "settings:update", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/procurement/integrations/erp/connection")
+                    .hasAnyAuthority("integrations:manage", "settings:update", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/integrations/erp/connection/test")
+                    .hasAnyAuthority("integrations:manage", "settings:update", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/integrations/erp/exports/**")
+                    .hasAnyAuthority("integrations:manage", "po:create", "po:approve", "settings:update", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/procurement/integrations/punchout", "/api/procurement/integrations/punchout/**")
+                    .hasAnyAuthority("integrations:read", "integrations:manage", "settings:read", "settings:update", SUPER)
+                .requestMatchers(HttpMethod.PUT, "/api/procurement/integrations/punchout/connection")
+                    .hasAnyAuthority("integrations:manage", "settings:update", SUPER)
+                .requestMatchers(HttpMethod.POST, "/api/procurement/integrations/punchout/connection/test")
+                    .hasAnyAuthority("integrations:manage", "settings:update", SUPER)
+
+                .requestMatchers(HttpMethod.GET, "/api/procurement/punchout/site/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/procurement/punchout/site/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/procurement/punchout/orderMessage").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/procurement/punchout/cxml/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/procurement/punchout/setup")
+                    .hasAnyAuthority("requisitions:create", SUPER)
+                .requestMatchers(HttpMethod.GET, "/api/procurement/punchout/sessions/**")
+                    .hasAnyAuthority("requisitions:create", "requisitions:approve", SUPER)
+
                 .anyRequest().authenticated()
             )
-            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(idempotencyFilter, JwtAuthenticationFilter.class);
         return http.build();
     }
 

@@ -36,4 +36,10 @@ public class RFQResponse {
     private Long requisitionId;
 
     private String sourcingType;
+
+    /** True when competing prices are hidden while the event is Open. */
+    private Boolean sealedBidding;
+
+    /** Present when sourcingType=AUCTION. */
+    private BidRoundResponse currentRound;
 }

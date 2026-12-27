@@ -47,6 +47,12 @@ public class Bid {
 
     private BigDecimal totalScore;
 
+    /** Auction round this bid belongs to (null for classic RFQ/RFP/RFI). */
+    private Long roundId;
+
+    /** 1-based revision within the round for the same vendor. */
+    private Integer revisionNumber = 1;
+
     @Version
     private Long version;
 }

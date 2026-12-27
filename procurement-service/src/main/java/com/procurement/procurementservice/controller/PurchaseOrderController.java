@@ -107,6 +107,12 @@ public class PurchaseOrderController {
         return ResponseEntity.ok(poService.updateStatus(poId, status, currentUserId()));
     }
 
+    /** Soft-delete alias: cancels the PO (status → Cancelled). */
+    @PostMapping("/{poId}/cancel")
+    public ResponseEntity<PurchaseOrderResponse> cancelPO(@PathVariable Long poId) {
+        return ResponseEntity.ok(poService.updateStatus(poId, "Cancelled", currentUserId()));
+    }
+
     @PutMapping("/{poId}")
     public ResponseEntity<PurchaseOrderResponse> updatePO(
             @PathVariable Long poId,

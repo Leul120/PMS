@@ -5,7 +5,9 @@ import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
 import { RequireAccess } from "@/components/require-role";
 import { rfqApi, vendorApi, poApi, bidApi, getVendorNameMap, getCategoryNameMap } from "@/lib/api";
-import { displayVendorName } from "@/lib/display";
+import { displayVendorName, formatPoRef, formatRfqRef } from "@/lib/display";
+import { StatusChip } from "@/components/status-chip";
+import { formatMoney } from "@/lib/format";
 import { useAuthStore } from "@/lib/auth-store";
 import Link from "next/link";
 import {
@@ -32,15 +34,6 @@ function daysAgo(dateStr: string) {
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   return `${days}d ago`;
-}
-
-function rfqStatusChip(s: string) {
-  const u = s?.toUpperCase();
-  const cls = u === "OPEN" ? "bg-emerald-100 text-emerald-700"
-    : u === "CLOSED" ? "bg-gray-100 text-gray-600"
-    : u === "AWARDED" ? "bg-blue-100 text-blue-700"
-    : "bg-gray-100 text-gray-600";
-  return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>{s}</span>;
 }
 
 export default function OfficerDashboardPage() {
@@ -89,7 +82,7 @@ export default function OfficerDashboardPage() {
                 : rawCategory;
               return {
                 id: String(r.id || r.rfqId),
-                rfqNumber: r.rfqNumber || `RFQ-${String(r.rfqId || r.id).padStart(6, "0")}`,
+                rfqNumber: formatRfqRef(r.rfqId || r.id, r.rfqNumber),
                 title: r.title,
                 status: r.status,
                 bidCount: r.bidCount || 0,
@@ -102,7 +95,7 @@ export default function OfficerDashboardPage() {
         setPendingPOs(
           pending.slice(0, 5).map((po: any) => ({
             id: String(po.id || po.poId),
-            poNumber: po.poNumber || `PO-${String(po.poId || po.id).padStart(6, "0")}`,
+            poNumber: formatPoRef(po.poId || po.id, po.poNumber),
             vendorName: displayVendorName(po.vendorId, { name: po.vendorName, map: vendorMap, empty: "N/A" }),
             totalAmount: Number(po.totalAmount) || 0,
             status: po.status,
@@ -121,7 +114,7 @@ export default function OfficerDashboardPage() {
   const statCards = [
     { label: "Open RFQs", value: stats.openRfqs, icon: Gavel, href: "/rfq" },
     { label: "Active Vendors", value: stats.totalVendors, icon: Users, href: "/vendors" },
-    { label: "Pending POs", value: stats.pendingPOs, icon: ShoppingCart, href: "/procurement" },
+    { label: "Pending POs", value: stats.pendingPOs, icon: ShoppingCart, href: "/orders" },
     { label: "Total Bids", value: stats.totalBids, icon: TrendingUp, href: "/rfq" },
   ];
 
@@ -160,7 +153,7 @@ export default function OfficerDashboardPage() {
                 <span className="font-semibold">{stats.pendingPOs} purchase order{stats.pendingPOs > 1 ? "s" : ""}</span> awaiting manager approval.
               </p>
               <Button size="sm" variant="outline" className="ml-auto h-7 text-xs border-amber-300 text-amber-700 hover:bg-amber-100" asChild>
-                <Link href="/procurement">View Orders</Link>
+                <Link href="/orders">View Orders</Link>
               </Button>
             </div>
           )}
@@ -203,7 +196,7 @@ export default function OfficerDashboardPage() {
                             {rfq.title && <p className="text-[10px] text-gray-500 truncate max-w-[110px]">{rfq.title}</p>}
                           </TableCell>
                           <TableCell className="py-2">
-                            {rfqStatusChip(rfq.status)}
+                            <StatusChip status={rfq.status} />
                           </TableCell>
                           <TableCell className="text-xs py-2 text-center font-medium">
                             {rfq.bidCount > 0 ? (
@@ -239,7 +232,7 @@ export default function OfficerDashboardPage() {
                   )}
                 </p>
                 <Button variant="ghost" size="sm" className="text-xs h-7 gap-1 text-gray-500" asChild>
-                  <Link href="/procurement">View all <ArrowRight className="h-3 w-3" /></Link>
+                  <Link href="/orders">View all <ArrowRight className="h-3 w-3" /></Link>
                 </Button>
               </div>
               <div>
@@ -266,11 +259,11 @@ export default function OfficerDashboardPage() {
                       <TableRow key={po.id} className="hover:bg-gray-50 transition-colors">
                         <TableCell className="py-2">
                           <p className="text-xs font-medium font-mono">{po.poNumber}</p>
-                          <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700 mt-0.5">Pending</span>
+                          <StatusChip status={po.status || "PENDING"} className="mt-0.5" />
                         </TableCell>
                         <TableCell className="text-xs py-2 text-gray-600">{po.vendorName}</TableCell>
                         <TableCell className="text-xs font-semibold py-2 text-gray-900">
-                          ${po.totalAmount.toLocaleString()}
+                          {formatMoney(po.totalAmount)}
                         </TableCell>
                         <TableCell className="text-[10px] text-gray-500 py-2">
                           {po.createdAt ? daysAgo(po.createdAt) : "—"}
@@ -292,7 +285,7 @@ export default function OfficerDashboardPage() {
               {[
                 { label: "Add Vendor", href: "/vendors", icon: Users },
                 { label: "Create RFQ", href: "/rfq", icon: Gavel },
-                { label: "Create PO", href: "/procurement", icon: ShoppingCart },
+                { label: "Create PO", href: "/orders", icon: ShoppingCart },
                 { label: "Update Inventory", href: "/inventory", icon: ClipboardList },
               ].map(({ label, href, icon: Icon }) => (
                 <Button key={label} variant="outline" size="sm" className="justify-start text-xs h-9 gap-2" asChild>

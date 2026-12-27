@@ -34,6 +34,10 @@ public class ProcurementAttachment {
 
     private String documentName;
 
+    /** Tenant-defined category used by workflow transition requirements. */
+    @Column(length = 80)
+    private String documentCategory;
+
     private String originalFilename;
 
     private String contentType;

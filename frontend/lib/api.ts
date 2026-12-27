@@ -103,9 +103,11 @@ export function invoiceStatusQuery(statusFilter: string): Pick<ListQueryParams, 
     PENDING: 'Pending',
     APPROVED: 'Approved',
     PAID: 'Paid',
+    PARTIALLY_PAID: 'Partially Paid',
     VALIDATED: 'Validated',
     DISPUTED: 'Disputed',
     REJECTED: 'Rejected',
+    AWAITING_CORRECTION: 'Awaiting Correction',
   };
   return { status: map[statusFilter.toUpperCase()] || statusFilter };
 }
@@ -189,8 +191,9 @@ async function fetchApi<T>(
   const token = getToken();
   const { tenantId } = getStoredState();
 
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(!isFormData && { 'Content-Type': 'application/json' }),
     ...((options.headers as Record<string, string>) || {}),
   };
 
@@ -265,6 +268,37 @@ async function fetchApi<T>(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+async function downloadApiFile(endpoint: string, fallbackFilename: string): Promise<void> {
+  const token = getToken();
+  const { tenantId } = getStoredState();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (tenantId) headers['X-Tenant-ID'] = String(tenantId);
+
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers });
+  if (response.status === 401) {
+    handleAuthError();
+    throw new Error('Session expired. Please sign in again.');
+  }
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    throw new Error(body || `Download failed with status ${response.status}`);
+  }
+
+  const disposition = response.headers.get('content-disposition') || '';
+  const utf8Name = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const basicName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  const filename = utf8Name ? decodeURIComponent(utf8Name) : basicName || fallbackFilename;
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 // ── Auth APIs ─────────────────────────────────────────────────────────────────
@@ -499,9 +533,40 @@ export interface WorkflowDefinitionDto {
   /** Role notified when a pending step is escalated. */
   escalateToRole?: string;
   steps?: WorkflowStepDto[];
+  states?: WorkflowStateDto[];
+  transitions?: WorkflowTransitionDto[];
+}
+
+export interface WorkflowStateDto {
+  stateKey: string;
+  label: string;
+  displayOrder?: number;
+  initialState?: boolean;
+  terminalState?: boolean;
+}
+
+export interface WorkflowDocumentRequirementDto {
+  documentCategory: string;
+  templateKey?: string;
+}
+
+export interface WorkflowTransitionDto {
+  id?: number;
+  fromState: string;
+  toState: string;
+  label: string;
+  actionKey?: string;
+  templateKey?: string;
+  stampKey?: string;
+  actionRole?: string;
+  notifyRoles?: string;
+  instructions?: string;
+  signatureRules?: string;
+  requiredDocuments?: WorkflowDocumentRequirementDto[];
 }
 
 export const workflowApi = {
+  listActions: () => fetchApi<Array<{ key: string; label: string; category: string; description: string; requiresDocument: boolean }>>('/procurement/workflows/actions'),
   listDefinitions: () =>
     fetchApi<Array<WorkflowDefinitionDto>>('/procurement/workflows'),
 
@@ -517,6 +582,28 @@ export const workflowApi = {
       method: 'PUT',
       body: JSON.stringify(definition),
     }),
+
+  validateTransition: (request: { entityType: string; entityId: number; fromState: string; toState: string }) =>
+    fetchApi<{ allowed: boolean; transitionLabel: string; missingDocumentCategories: string[] }>(
+      '/procurement/workflows/transitions/validate',
+      { method: 'POST', body: JSON.stringify(request) }
+    ),
+};
+
+export interface OfficialDocumentTemplate { id: number; assetKey: string; name: string; language?: string; editableContent?: string; version: number; }
+export interface OfficialDocumentStamp { id: number; assetKey: string; name: string; contentType?: string; version: number; }
+export const officialDocumentsApi = {
+  templates: () => fetchApi<OfficialDocumentTemplate[]>('/procurement/official-documents/templates'),
+  saveTemplate: (template: Omit<OfficialDocumentTemplate, 'id' | 'version'>) => fetchApi<OfficialDocumentTemplate>('/procurement/official-documents/templates', { method: 'PUT', body: JSON.stringify(template) }),
+  stamps: () => fetchApi<OfficialDocumentStamp[]>('/procurement/official-documents/stamps'),
+  uploadStamp: async (assetKey: string, name: string, file: File) => {
+    const stored = getStoredState(); const body = new FormData(); body.append('assetKey', assetKey); body.append('name', name); body.append('file', file);
+    const response = await fetch(`${API_BASE_URL}/procurement/official-documents/stamps`, { method: 'POST', body, headers: stored.token ? { Authorization: `Bearer ${stored.token}` } : {} });
+    if (!response.ok) throw new Error((await response.text()) || 'Could not upload stamp'); return response.json() as Promise<OfficialDocumentStamp>;
+  },
+  issue: (request: { templateId: number; stampId?: number; transitionId?: number; entityType: string; entityId: number; variables?: Record<string, string>; signatories?: Array<{name: string; title?: string; action?: string}> }) =>
+    fetchApi<{ id: number }>('/procurement/official-documents/issue', { method: 'POST', body: JSON.stringify(request) }),
+  issuedPdfUrl: (id: number) => `${API_BASE_URL}/procurement/official-documents/issued/${id}/pdf`,
 };
 
 // ── Procurement Policy APIs ───────────────────────────────────────────────────
@@ -574,6 +661,129 @@ export const policyApi = {
 
   deactivate: (id: string | number) =>
     fetchApi<void>(`/procurement/policies/${id}/deactivate`, { method: 'POST' }),
+};
+
+// ── ERP Integration APIs (Phase 4) ────────────────────────────────────────────
+
+export interface ErpConnectionDto {
+  id?: number;
+  name: string;
+  baseUrl?: string;
+  authType: string;
+  apiKeyConfigured?: boolean;
+  username?: string;
+  format: string;
+  deliveryMode: string;
+  enabled: boolean;
+  autoExportOnApprove: boolean;
+  lastTestAt?: string;
+  lastTestStatus?: string;
+  lastTestMessage?: string;
+  updatedAt?: string;
+  configured?: boolean;
+}
+
+export interface ErpExportJobDto {
+  id: number;
+  poId: number;
+  connectionId?: number;
+  status: string;
+  responseCode?: number;
+  responseBody?: string;
+  attemptCount: number;
+  lastError?: string;
+  idempotencyKey?: string;
+  createdAt?: string;
+  sentAt?: string;
+}
+
+export interface ErpTestResultDto {
+  ok: boolean;
+  latencyMs: number;
+  message?: string;
+  responseCode?: number;
+}
+
+export const erpApi = {
+  getConnection: () =>
+    fetchApi<ErpConnectionDto | { configured: false }>('/procurement/integrations/erp/connection'),
+
+  upsertConnection: (data: {
+    name: string;
+    baseUrl?: string;
+    authType?: string;
+    apiKey?: string;
+    username?: string;
+    format?: string;
+    deliveryMode?: string;
+    enabled?: boolean;
+    autoExportOnApprove?: boolean;
+  }) =>
+    fetchApi<ErpConnectionDto>('/procurement/integrations/erp/connection', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  testConnection: () =>
+    fetchApi<ErpTestResultDto>('/procurement/integrations/erp/connection/test', { method: 'POST' }),
+
+  listExports: (poId?: number) =>
+    fetchApi<ErpExportJobDto[]>(
+      `/procurement/integrations/erp/exports${poId != null ? `?poId=${poId}` : ''}`
+    ),
+
+  pushPo: (poId: string | number) =>
+    fetchApi<ErpExportJobDto>(`/procurement/integrations/erp/exports/po/${poId}`, { method: 'POST' }),
+
+  latestForPo: (poId: string | number) =>
+    fetchApi<ErpExportJobDto | { status: 'NONE' }>(
+      `/procurement/integrations/erp/exports/po/${poId}/latest`
+    ),
+};
+
+// ── External punchout supplier connection (Phase 5d) ──────────────────────────
+
+export interface PunchoutSupplierConnectionDto {
+  id?: number;
+  name: string;
+  supplierPunchoutUrl?: string;
+  fromIdentity?: string;
+  toIdentity?: string;
+  sharedSecretMasked?: string;
+  sharedSecretSet?: boolean;
+  deliveryMode: 'STUB' | 'HTTP' | string;
+  enabled: boolean;
+  lastTestAt?: string;
+  lastTestStatus?: string;
+  lastTestMessage?: string;
+  updatedAt?: string;
+  configured?: boolean;
+}
+
+export const punchoutSupplierApi = {
+  getConnection: () =>
+    fetchApi<PunchoutSupplierConnectionDto | { configured: false }>(
+      '/procurement/integrations/punchout/connection'
+    ),
+
+  upsertConnection: (data: {
+    name: string;
+    supplierPunchoutUrl?: string;
+    fromIdentity?: string;
+    toIdentity?: string;
+    sharedSecret?: string;
+    deliveryMode?: string;
+    enabled?: boolean;
+  }) =>
+    fetchApi<PunchoutSupplierConnectionDto>('/procurement/integrations/punchout/connection', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  testConnection: () =>
+    fetchApi<ErpTestResultDto>('/procurement/integrations/punchout/connection/test', {
+      method: 'POST',
+    }),
 };
 
 // ── Procurement Attachment APIs ───────────────────────────────────────────────
@@ -798,6 +1008,7 @@ export const poApi = {
     fetchApi('/purchase-orders', {
       method: 'POST',
       body: JSON.stringify(data),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
     }),
 
   /** Update mutable fields of an existing PO. rfqId is required by the backend (@NotNull). */
@@ -835,6 +1046,10 @@ export const poApi = {
   updateStatus: (id: string | number, status: string) =>
     fetchApi(`/purchase-orders/${id}/status?status=${encodeURIComponent(status)}`, { method: 'PUT' }),
 
+  /** Soft-delete alias — sets status to Cancelled. */
+  cancel: (id: string | number) =>
+    fetchApi(`/purchase-orders/${id}/cancel`, { method: 'POST' }),
+
   downloadPdfUrl: (id: string | number) => `${API_BASE_URL}/purchase-orders/${id}/pdf`,
 
   downloadPdf: async (id: string | number, filename?: string) => {
@@ -863,6 +1078,23 @@ export const poApi = {
 
 // ── Contract APIs ─────────────────────────────────────────────────────────────
 
+export interface ContractLineDto {
+  id?: number;
+  lineNumber?: number;
+  itemCode?: string;
+  itemName: string;
+  description?: string;
+  quantity: number;
+  remainingQuantity?: number;
+  unit?: string;
+  unitPrice: number;
+  baselineUnitPrice?: number;
+  category?: string;
+  inventoryItemId?: number;
+  lineTotal?: number;
+  potentialSavings?: number;
+}
+
 export interface ContractDto {
   id: number;
   contractNumber: string;
@@ -879,15 +1111,31 @@ export interface ContractDto {
   glAccount?: string;
   sourceRfqId?: number;
   notes?: string;
+  amendmentVersion?: number;
+  potentialSavings?: number;
+  realizedSavings?: number;
   createdBy?: number;
   createdAt?: string;
   updatedAt?: string;
+  lines?: ContractLineDto[];
+}
+
+export interface ContractAmendmentDto {
+  id: number;
+  contractId: number;
+  amendmentVersion: number;
+  reason: string;
+  snapshotJson?: string;
+  amendedBy?: number;
+  amendedAt?: string;
 }
 
 export const contractApi = {
   list: (status?: string) =>
     fetchApi<ContractDto[]>(`/procurement/contracts${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   get: (id: string | number) => fetchApi<ContractDto>(`/procurement/contracts/${id}`),
+  listAmendments: (id: string | number) =>
+    fetchApi<ContractAmendmentDto[]>(`/procurement/contracts/${id}/amendments`),
 
   create: (data: {
     title: string;
@@ -896,16 +1144,29 @@ export const contractApi = {
     status?: string;
     startDate?: string;
     endDate?: string;
-    totalValue: number;
+    totalValue?: number;
     currency?: string;
     costCenter?: string;
     glAccount?: string;
     sourceRfqId?: number;
     notes?: string;
+    lines?: Array<{
+      id?: number;
+      itemCode?: string;
+      itemName: string;
+      description?: string;
+      quantity: number;
+      unit?: string;
+      unitPrice: number;
+      baselineUnitPrice?: number;
+      category?: string;
+      inventoryItemId?: number;
+    }>;
   }) =>
     fetchApi<ContractDto>('/procurement/contracts', {
       method: 'POST',
       body: JSON.stringify(data),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
     }),
 
   update: (id: string | number, data: {
@@ -920,9 +1181,49 @@ export const contractApi = {
     glAccount?: string;
     sourceRfqId?: number;
     notes?: string;
+    lines?: Array<{
+      id?: number;
+      itemCode?: string;
+      itemName: string;
+      description?: string;
+      quantity: number;
+      unit?: string;
+      unitPrice: number;
+      baselineUnitPrice?: number;
+      category?: string;
+      inventoryItemId?: number;
+    }>;
   }) =>
     fetchApi<ContractDto>(`/procurement/contracts/${id}`, {
       method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  amend: (id: string | number, data: {
+    reason: string;
+    title?: string;
+    startDate?: string;
+    endDate?: string;
+    totalValue?: number;
+    currency?: string;
+    costCenter?: string;
+    glAccount?: string;
+    notes?: string;
+    lines?: Array<{
+      id?: number;
+      itemCode?: string;
+      itemName: string;
+      description?: string;
+      quantity: number;
+      unit?: string;
+      unitPrice: number;
+      baselineUnitPrice?: number;
+      category?: string;
+      inventoryItemId?: number;
+    }>;
+  }) =>
+    fetchApi<ContractDto>(`/procurement/contracts/${id}/amend`, {
+      method: 'POST',
       body: JSON.stringify(data),
     }),
 
@@ -1101,7 +1402,8 @@ export const rfqApi = {
     categoryId?: number;
     expectedQuantity?: number;
     requisitionId?: number;
-    sourcingType?: 'RFQ' | 'RFI' | 'RFP' | string;
+    sourcingType?: 'RFQ' | 'RFI' | 'RFP' | 'AUCTION' | string;
+    sealedBidding?: boolean;
   }) =>
     fetchApi('/rfqs', {
       method: 'POST',
@@ -1117,6 +1419,16 @@ export const rfqApi = {
   close: (id: string | number) =>
     fetchApi(`/rfqs/${id}/close`, { method: 'POST' }),
 
+  /** Close current auction round and open the next (re-opens Closed auctions). */
+  openNextRound: (
+    id: string | number,
+    data?: { closesAt?: string; sealedBidding?: boolean }
+  ) =>
+    fetchApi(`/rfqs/${id}/rounds`, {
+      method: 'POST',
+      body: JSON.stringify(data ?? {}),
+    }),
+
   cancel: (id: string | number) =>
     fetchApi(`/rfqs/${id}/cancel`, { method: 'POST' }),
 };
@@ -1128,6 +1440,11 @@ export const bidApi = {
   getByRfq: (rfqId: string | number) => fetchApi<any[]>(`/bids/rfq/${rfqId}`),
   getByVendor: (vendorId: string | number) => fetchApi<any[]>(`/bids/vendor/${vendorId}`),
   getRanked: (rfqId: string | number) => fetchApi<any[]>(`/bids/rfq/${rfqId}/ranked`),
+  /** Reverse-auction leaderboard (lowest price first). */
+  getRankedByPrice: (rfqId: string | number) =>
+    fetchApi<any[]>(`/bids/rfq/${rfqId}/ranked-by-price`),
+  getCurrentRound: (rfqId: string | number) =>
+    fetchApi<any>(`/bids/rfq/${rfqId}/current-round`),
 
   submit: (data: {
     rfqId: number;
@@ -1160,6 +1477,7 @@ export const deliveryApi = {
   getAllList: () =>
     fetchApi<PagedResponse<any>>('/deliveries?page=0&size=200').then(unwrapPage),
   getByPO: (poId: string | number) => fetchApi<any[]>(`/deliveries/po/${poId}`),
+  getById: (id: string | number) => fetchApi<any>(`/deliveries/${id}`),
 
   /** Backend accepts JSON body (DeliveryRequest) */
   create: (data: {
@@ -1183,6 +1501,29 @@ export const deliveryApi = {
     fetchApi(`/deliveries/${deliveryId}/status?status=${encodeURIComponent(status)}`, {
       method: 'PUT',
     }),
+
+  listDocuments: (id: string | number) =>
+    fetchApi<Array<{
+      documentId: number;
+      deliveryId: number;
+      documentType: string;
+      filename: string;
+      contentType: string;
+      sizeBytes: number;
+      checksumSha256: string;
+      uploadedBy?: number;
+      uploadedAt: string;
+    }>>(`/deliveries/${id}/documents`),
+
+  uploadDocument: (id: string | number, file: File, documentType = 'SUPPORTING_DOCUMENT') => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('documentType', documentType);
+    return fetchApi(`/deliveries/${id}/documents`, { method: 'POST', body: form });
+  },
+
+  downloadDocument: (deliveryId: string | number, documentId: string | number, filename: string) =>
+    downloadApiFile(`/deliveries/${deliveryId}/documents/${documentId}/file`, filename),
 };
 
 // ── Invoice APIs ──────────────────────────────────────────────────────────────
@@ -1192,6 +1533,7 @@ export const invoiceApi = {
   getAll: (params: ListQueryParams = {}) =>
     fetchApi<PagedResponse<any>>(`/invoices?${buildListQuery(params)}`),
   getByPO: (poId: string | number) => fetchApi<any[]>(`/invoices/po/${poId}`),
+  getById: (id: string | number) => fetchApi<any>(`/invoices/${id}`),
   /** Vendor-specific endpoint — avoids N+1 of fetching per PO */
   getByVendor: (vendorId: string | number) => fetchApi<any[]>(`/invoices/vendor/${vendorId}`),
 
@@ -1200,6 +1542,20 @@ export const invoiceApi = {
     poId: number;
     invoiceAmount: number;
     vendorId: number;
+    vendorInvoiceNumber?: string;
+    dueDate?: string;
+    currency?: string;
+    description?: string;
+    lines?: Array<{
+      poLineId?: number;
+      deliveryLineId?: number;
+      itemCode: string;
+      description?: string;
+      quantity: number;
+      unitPrice: number;
+      lineAmount?: number;
+      taxAmount?: number;
+    }>;
   }) =>
     fetchApi('/invoices', {
       method: 'POST',
@@ -1212,13 +1568,147 @@ export const invoiceApi = {
       { method: 'POST' }
     ),
 
-  dispute: (id: string | number, reason: string) =>
-    fetchApi(`/invoices/${id}/dispute?reason=${encodeURIComponent(reason)}`, {
-      method: 'POST',
-    }),
+  dispute: (id: string | number, reason: string, evidenceDocumentIds?: number[]) => {
+    const params = new URLSearchParams({ reason });
+    if (evidenceDocumentIds?.length) {
+      evidenceDocumentIds.forEach((docId) => params.append('evidenceDocumentIds', String(docId)));
+    }
+    return fetchApi(`/invoices/${id}/dispute?${params.toString()}`, { method: 'POST' });
+  },
 
   markPaid: (id: string | number) =>
     fetchApi(`/invoices/${id}/mark-paid`, { method: 'POST' }),
+
+  recordPayment: (
+    id: string | number,
+    data: { amount: number; method: string; reference?: string; notes?: string }
+  ) =>
+    fetchApi(`/invoices/${id}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  listPayments: (id: string | number) =>
+    fetchApi<any[]>(`/invoices/${id}/payments`),
+
+  getAudit: (id: string | number) => fetchApi<any[]>(`/invoices/${id}/audit`),
+  getApprovalQueue: (overdueOnly = false) =>
+    fetchApi<any[]>(`/invoices/approval-queue${overdueOnly ? "?overdueOnly=true" : ""}`),
+  assignApproval: (id: string | number, data: { approverId: number; dueDate?: string }) =>
+    fetchApi(`/invoices/${id}/assign-approval`, { method: "POST", body: JSON.stringify(data) }),
+  approve: (id: string | number, comment: string) =>
+    fetchApi(`/invoices/${id}/approve`, { method: "POST", body: JSON.stringify({ comment }) }),
+  reject: (id: string | number, comment: string) =>
+    fetchApi(`/invoices/${id}/reject`, { method: "POST", body: JSON.stringify({ comment }) }),
+  listAdjustments: (id: string | number) => fetchApi<any[]>(`/invoices/${id}/adjustments`),
+  createAdjustment: (id: string | number, data: { type: "CREDIT" | "DEBIT"; amount: number; reference: string; reason: string; documentId?: number }) =>
+    fetchApi(`/invoices/${id}/adjustments`, { method: "POST", body: JSON.stringify(data) }),
+  approveAdjustment: (invoiceId: string | number, adjustmentId: string | number) =>
+    fetchApi(`/invoices/${invoiceId}/adjustments/${adjustmentId}/approve`, { method: "POST" }),
+  rejectAdjustment: (invoiceId: string | number, adjustmentId: string | number) =>
+    fetchApi(`/invoices/${invoiceId}/adjustments/${adjustmentId}/reject`, { method: "POST" }),
+  submitCorrection: (id: string | number, data: { correctedAmount: number; vendorInvoiceNumber?: string; reason: string; documentId?: number }) =>
+    fetchApi(`/invoices/${id}/corrections`, { method: "POST", body: JSON.stringify(data) }),
+  listCorrections: (id: string | number) => fetchApi<any[]>(`/invoices/${id}/corrections`),
+  placePaymentHold: (id: string | number, reason: string) => fetchApi(`/invoices/${id}/payment-hold`, { method: "POST", body: JSON.stringify({ reason }) }),
+  releasePaymentHold: (id: string | number) => fetchApi(`/invoices/${id}/payment-hold`, { method: "DELETE" }),
+  parseEInvoice: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return fetchApi<{
+      detectedStandard: string;
+      sourceFilename: string;
+      vendorInvoiceNumber?: string;
+      purchaseOrderReference?: string;
+      invoiceDate?: string;
+      dueDate?: string;
+      currency?: string;
+      invoiceAmount?: number;
+      lines: Array<{
+        itemCode?: string;
+        description?: string;
+        quantity?: number;
+        unitPrice?: number;
+        lineAmount?: number;
+        taxAmount?: number;
+      }>;
+      validationWarnings: string[];
+    }>('/e-invoices/parse', { method: 'POST', body: form });
+  },
+  listDocuments: (id: string | number) =>
+    fetchApi<Array<{
+      documentId: number;
+      invoiceId: number;
+      documentType: string;
+      filename: string;
+      contentType: string;
+      sizeBytes: number;
+      checksumSha256: string;
+      uploadedBy?: number;
+      uploadedAt: string;
+    }>>(`/invoices/${id}/documents`),
+  uploadDocument: (id: string | number, file: File, documentType = 'SUPPORTING_DOCUMENT') => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('documentType', documentType);
+    return fetchApi<{ documentId: number }>(`/invoices/${id}/documents`, { method: 'POST', body: form });
+  },
+  downloadDocument: (invoiceId: string | number, documentId: string | number, filename: string) =>
+    downloadApiFile(`/invoices/${invoiceId}/documents/${documentId}/file`, filename),
+};
+
+export const paymentBatchApi = {
+  list: (status?: string) =>
+    fetchApi<any[]>(`/payment-batches${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  create: (data: { invoiceIds: number[]; scheduledPaymentDate: string; notes?: string }) =>
+    fetchApi<any>("/payment-batches", { method: "POST", body: JSON.stringify(data) }),
+  approve: (id: string | number) =>
+    fetchApi<any>(`/payment-batches/${id}/approve`, { method: "POST" }),
+  execute: (id: string | number) =>
+    fetchApi<any>(`/payment-batches/${id}/execute`, { method: "POST" }),
+};
+
+export const invoiceControlApi = {
+  getPolicy: () => fetchApi<any>('/invoice-controls/policy'),
+  updatePolicy: (data: {
+    unusuallyHighAmount: number;
+    similarInvoiceWindowDays: number;
+    splitInvoiceWindowDays: number;
+    requireSeparateSubmitterApprover: boolean;
+    enforceOpenAccountingPeriod: boolean;
+    defaultApproverRole?: string;
+    highValueApproverRole?: string;
+  }) => fetchApi<any>('/invoice-controls/policy', { method: 'PUT', body: JSON.stringify(data) }),
+  listRules: () => fetchApi<any[]>('/invoice-controls/approval-rules'),
+  createRule: (data: {
+    name: string;
+    minimumAmount?: number;
+    maximumAmount?: number;
+    department?: string;
+    costCenter?: string;
+    category?: string;
+    vendorRisk?: string;
+    approverUserId?: number;
+    approverRole?: string;
+    priority?: number;
+  }) => fetchApi<any>('/invoice-controls/approval-rules', { method: 'POST', body: JSON.stringify(data) }),
+  deactivateRule: (id: string | number) =>
+    fetchApi<void>(`/invoice-controls/approval-rules/${id}`, { method: 'DELETE' }),
+  listPeriods: () => fetchApi<any[]>('/invoice-controls/accounting-periods'),
+  createPeriod: (data: { name: string; startDate: string; endDate: string; status?: string }) =>
+    fetchApi<any>('/invoice-controls/accounting-periods', { method: 'POST', body: JSON.stringify(data) }),
+  setPeriodStatus: (id: string | number, status: 'OPEN' | 'CLOSED' | 'LOCKED') =>
+    fetchApi<any>(`/invoice-controls/accounting-periods/${id}/status?status=${status}`, { method: 'POST' }),
+  listDelegations: () => fetchApi<any[]>('/invoice-controls/delegations'),
+  createDelegation: (data: {
+    delegatorId: number;
+    delegateId: number;
+    startDate: string;
+    endDate: string;
+    reason?: string;
+  }) => fetchApi<any>('/invoice-controls/delegations', { method: 'POST', body: JSON.stringify(data) }),
+  deactivateDelegation: (id: string | number) =>
+    fetchApi<void>(`/invoice-controls/delegations/${id}`, { method: 'DELETE' }),
 };
 
 // ── Scoring APIs ──────────────────────────────────────────────────────────────
@@ -1705,6 +2195,124 @@ export const settingsApi = {
     fetchApi('/auth/settings/security', { method: 'PUT', body: JSON.stringify(data) }),
 };
 
+// ── Punchout / hosted catalog APIs (Phase 4c) ─────────────────────────────────
+
+export const punchoutApi = {
+  setup: (data?: {
+    department?: string;
+    costCenter?: string;
+    glAccount?: string;
+    currency?: string;
+    returnUrl?: string;
+    buyerCookie?: string;
+    mode?: 'HOSTED' | 'EXTERNAL' | string;
+    connectionId?: number;
+  }) =>
+    fetchApi<{
+      sessionId: number;
+      sessionToken: string;
+      punchoutUrl: string;
+      expiresAt: string;
+      mode?: string;
+      supplierPunchoutUrl?: string;
+      setupCxml?: string;
+      stub?: boolean;
+      browserFormPostUrl?: string;
+    }>('/procurement/punchout/setup', {
+      method: 'POST',
+      body: JSON.stringify(data || {}),
+    }),
+
+  getSession: (id: string | number) =>
+    fetchApi<any>(`/procurement/punchout/sessions/${id}`),
+
+  /** Public — EXTERNAL launch payload (Form POST / stub). */
+  getLaunch: (sessionToken: string) =>
+    fetchApi<{
+      sessionToken: string;
+      mode: string;
+      stub: boolean;
+      supplierPunchoutUrl?: string;
+      setupCxml?: string;
+      browserFormPostUrl?: string;
+      returnUrl?: string;
+    }>(`/procurement/punchout/site/${encodeURIComponent(sessionToken)}/launch`),
+
+  /** Public — no JWT required (session token in path). */
+  getCatalog: (sessionToken: string) =>
+    fetchApi<{ sessionToken: string; catalog: Array<{
+      supplierPartId: string;
+      name: string;
+      description?: string;
+      unit?: string;
+      unitPrice: number;
+      currency?: string;
+      category?: string;
+      inventoryItemId?: number;
+    }> }>(`/procurement/punchout/site/${encodeURIComponent(sessionToken)}`),
+
+  saveCart: (sessionToken: string, lines: Array<{
+    supplierPartId?: string;
+    itemName?: string;
+    description?: string;
+    quantity: number;
+    unit?: string;
+    unitPrice?: number;
+    inventoryItemId?: number;
+    category?: string;
+  }>) =>
+    fetchApi<any[]>(`/procurement/punchout/site/${encodeURIComponent(sessionToken)}/cart`, {
+      method: 'POST',
+      body: JSON.stringify(lines),
+    }),
+
+  orderMessage: (data: {
+    sessionToken: string;
+    buyerCookie?: string;
+    currency?: string;
+    lines: Array<{
+      supplierPartId?: string;
+      itemName?: string;
+      description?: string;
+      quantity: number;
+      unit?: string;
+      unitPrice?: number;
+      inventoryItemId?: number;
+      category?: string;
+    }>;
+  }) =>
+    fetchApi<{
+      sessionId: number;
+      requisitionId: number;
+      requisitionNumber: string;
+      redirectUrl: string;
+      status: string;
+    }>('/procurement/punchout/orderMessage', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  /** Public — POST raw PunchOutOrderMessage cXML. */
+  orderMessageCxml: async (xml: string) => {
+    const res = await fetch('/api/procurement/punchout/cxml/orderMessage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/xml' },
+      body: xml,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || `cXML order message failed (${res.status})`);
+    }
+    return res.json() as Promise<{
+      sessionId: number;
+      requisitionId: number;
+      requisitionNumber: string;
+      redirectUrl: string;
+      status: string;
+    }>;
+  },
+};
+
 // ── Requisition APIs ──────────────────────────────────────────────────────────
 
 export const requisitionApi = {
@@ -1735,6 +2343,7 @@ export const requisitionApi = {
     fetchApi('/procurement/requisitions', {
       method: 'POST',
       body: JSON.stringify(data),
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
     }),
 
   submit: (id: string | number) =>
@@ -1787,6 +2396,18 @@ export const requisitionApi = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+
+  linkAllocationsToRfq: (
+    id: string | number,
+    data: { rfqId: number; allocationIds?: number[] }
+  ) =>
+    fetchApi<any[]>(`/procurement/requisitions/${id}/allocations/link-rfq`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  listAllocations: (id: string | number) =>
+    fetchApi<any[]>(`/procurement/requisitions/${id}/allocations`),
 };
 
 export const matchToleranceApi = {
@@ -1836,6 +2457,7 @@ export const disputeApi = {
     invoiceId?: number;
     disputeType: string;
     description: string;
+    evidenceDocumentIds?: number[];
   }) =>
     fetchApi('/disputes', {
       method: 'POST',
@@ -1846,7 +2468,7 @@ export const disputeApi = {
     fetchApi<PagedResponse<any> | any[]>('/disputes?page=0&size=200').then(unwrapPage),
   getById: (id: string | number) => fetchApi<any>(`/disputes/${id}`),
 
-  resolve: (id: string | number, data: { resolution: string; outcome: "APPROVE_INVOICE" | "REJECT_INVOICE" }) =>
+  resolve: (id: string | number, data: { resolution: string; outcome: "APPROVE_INVOICE" | "REJECT_INVOICE" | "REQUEST_CORRECTION" }) =>
     fetchApi(`/disputes/${id}/resolve`, {
       method: 'POST',
       body: JSON.stringify(data),
@@ -1977,7 +2599,14 @@ export async function getUserNameMap(): Promise<Map<string, string>> {
 // ── Audit Log APIs ────────────────────────────────────────────────────────────
 
 export const auditApi = {
-  getAll: () => fetchApi<any[]>('/auth/audit-logs'),
+  getAll: (params?: { actionType?: string; entityAffected?: string; q?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.actionType?.trim()) q.set('actionType', params.actionType.trim());
+    if (params?.entityAffected?.trim()) q.set('entityAffected', params.entityAffected.trim());
+    if (params?.q?.trim()) q.set('q', params.q.trim());
+    const qs = q.toString();
+    return fetchApi<any[]>(`/auth/audit-logs${qs ? `?${qs}` : ''}`);
+  },
 };
 
 // ── Notification APIs ─────────────────────────────────────────────────────────

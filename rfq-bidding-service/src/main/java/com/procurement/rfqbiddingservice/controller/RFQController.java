@@ -58,6 +58,14 @@ public class RFQController {
         return ResponseEntity.ok(rfqService.closeRFQ(rfqId));
     }
 
+    @PostMapping("/{rfqId}/rounds")
+    public ResponseEntity<RFQResponse> openNextAuctionRound(
+            @PathVariable Long rfqId,
+            @RequestBody(required = false) OpenAuctionRoundRequest request) {
+        return ResponseEntity.ok(rfqService.openNextAuctionRound(
+            rfqId, request != null ? request : new OpenAuctionRoundRequest()));
+    }
+
     @PostMapping("/{rfqId}/cancel")
     public ResponseEntity<RFQResponse> cancelRFQ(@PathVariable Long rfqId) {
         return ResponseEntity.ok(rfqService.cancelRFQ(rfqId));

@@ -25,7 +25,8 @@
 17. [Deployment](#17-deployment)
 18. [Configuration Reference](#18-configuration-reference)
 19. [Observability](#19-observability)
-20. [Known Limitations & Future Work](#20-known-limitations--future-work)
+20. [Known Limitations & Future WorkWebDAV
+](#20-known-limitations--future-work)
 21. [Project Structure](#21-project-structure)
 
 ---

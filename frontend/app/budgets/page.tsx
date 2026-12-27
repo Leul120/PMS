@@ -16,6 +16,8 @@ import { RequireAccess } from "@/components/require-role";
 import { useAuthStore } from "@/lib/auth-store";
 import { useToast } from "@/hooks/use-toast";
 import { budgetApi, type BudgetDto } from "@/lib/api";
+import { formatMoney, getOrgFormatSettings } from "@/lib/format";
+import { StatusChip } from "@/components/status-chip";
 import { Loader2, Plus, Search, FilePieChart } from "lucide-react";
 
 function emptyForm() {
@@ -26,13 +28,9 @@ function emptyForm() {
     periodStart: "",
     periodEnd: "",
     amount: "",
-    currency: "USD",
+    currency: getOrgFormatSettings().currency || "USD",
     active: true,
   };
-}
-
-function formatMoney(n: number | undefined, currency = "USD") {
-  return `${currency} ${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 }
 
 function UtilizationBar({ budget }: { budget: BudgetDto }) {
@@ -266,9 +264,7 @@ export default function BudgetsPage() {
                     </TableCell>
                     <TableCell className="py-2.5"><UtilizationBar budget={b} /></TableCell>
                     <TableCell className="py-2.5">
-                      <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${b.active ? "bg-emerald-100 text-emerald-700" : "bg-gray-100 text-gray-600"}`}>
-                        {b.active ? "Active" : "Inactive"}
-                      </span>
+                      <StatusChip status={b.active ? "ACTIVE" : "INACTIVE"} />
                     </TableCell>
                     {canManage && (
                       <TableCell className="py-2.5 text-right">

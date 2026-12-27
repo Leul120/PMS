@@ -48,4 +48,8 @@ public class Dispute {
     private LocalDateTime raisedAt;
     
     private LocalDateTime resolvedAt;
+
+    /** Comma-separated invoice document IDs (DISPUTE_EVIDENCE). */
+    @Column(length = 500)
+    private String evidenceDocumentIds;
 }

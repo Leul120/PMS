@@ -94,7 +94,12 @@ export function RequirePermission({ children, permission, fallback = null }: Req
   return <>{children}</>;
 }
 
-/** Permission-aware home path — permission-shaped dashboard URLs (not role names). */
+/**
+ * Permission-aware home path.
+ * Buyer roles land on unified Home (`/`); sales stays on sales dashboard.
+ * Role dashboards remain at `/dashboard/ops|approvals|executive|compliance`
+ * (legacy `/?view=` bookmarks redirect there from Home).
+ */
 export function getHomePath(
   role: string | undefined,
   permissions: string[] | null | undefined,
@@ -102,19 +107,7 @@ export function getHomePath(
   roleFamily?: string | null
 ): string {
   const r = (role || "").toUpperCase();
-  if (r === "SUPER_ADMIN") return "/";
   if (isVendorRole(r, roleFamily)) return "/dashboard/sales";
-
-  const can = (p: string) =>
-    hasPermissionFn ? hasPermissionFn(p) : !!permissions?.includes(p);
-
-  if (can("users:create") && can("settings:update")) return "/dashboard/admin";
-  if (can("analytics:read") && can("po:approve")) return "/dashboard/approvals";
-  if (can("po:approve") && can("requisitions:approve")) return "/dashboard/executive";
-  if (can("audit:read")) return "/dashboard/compliance";
-  if (can("rfq:create") || can("po:create")) return "/dashboard/ops";
-  if (can("requisitions:create") && !can("po:create")) return "/requisitions";
-  if (can("po:read")) return "/procurement";
   return "/";
 }
 

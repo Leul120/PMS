@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import { Download, Loader2, DollarSign, TrendingUp, ShoppingCart, Users } from "lucide-react";
 import { poApi, vendorApi, getVendorNameMap, rfqApi, analyticsApi } from "@/lib/api";
+import { formatMoney, formatCompactMoney } from "@/lib/format";
 import { RequireAccess } from "@/components/require-role";
 import { useAuthStore } from "@/lib/auth-store";
 
@@ -177,15 +178,12 @@ export default function AnalyticsPage() {
   const vendorData = useMemo(() => generateVendorSpendData(filteredPos, vendorMap), [filteredPos, vendorMap]);
   const categoryData = useMemo(() => generateCategoryData(filteredPos, rfqCategoryMap), [filteredPos, rfqCategoryMap]);
 
-  const formatCurrency = (val: number) =>
-    val >= 1_000_000 ? `$${(val / 1_000_000).toFixed(1)}M`
-    : val >= 1_000 ? `$${(val / 1_000).toFixed(0)}K`
-    : `$${val}`;
+  const formatCurrency = (val: number) => formatCompactMoney(val);
 
   function handleExport() {
     const rows: string[][] = [
       ["Metric", "Value"],
-      ["Total Spend", "$" + stats.totalSpend.toLocaleString()],
+      ["Total Spend", formatMoney(stats.totalSpend)],
       ["Total Orders", String(stats.totalOrders)],
       ["Active Vendors", String(stats.activeVendors)],
       ["Period Growth", stats.yoy + "%"],
@@ -197,7 +195,7 @@ export default function AnalyticsPage() {
       ...vendorData.map((d) => [d.name, String(d.spend), d.pct + "%"]),
       [],
       ["Category", "Spend ($)", "Orders"],
-      ...categoryData.map((d) => [d.name, "$" + d.spend.toLocaleString(), String(d.orders)]),
+      ...categoryData.map((d) => [d.name, formatMoney(d.spend), String(d.orders)]),
     ];
     const csv = rows.map((r) => r.map((c) => `"${c}"`).join(",")).join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
@@ -290,7 +288,7 @@ export default function AnalyticsPage() {
                           <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
                           <XAxis dataKey="month" tick={{ fontSize: 11 }} />
                           <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCurrency(v)} />
-                          <Tooltip formatter={(v: number) => ["$" + v.toLocaleString(), "Spend"]} />
+                          <Tooltip formatter={(v: number) => [formatMoney(v), "Spend"]} />
                           <Area
                             type="monotone"
                             dataKey="value"
@@ -397,7 +395,7 @@ export default function AnalyticsPage() {
                           <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} />
                           <Tooltip
                             formatter={(v: number, name: string) =>
-                              name === "spend" ? ["$" + v.toLocaleString(), "Spend"] : [v, "Orders"]
+                              name === "spend" ? [formatMoney(v), "Spend"] : [v, "Orders"]
                             }
                           />
                           <Legend wrapperStyle={{ fontSize: 11 }} />

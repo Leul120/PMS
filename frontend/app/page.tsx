@@ -1,16 +1,19 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, Suspense } from "react";
 import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
-import { Download, TrendingUp, DollarSign, Users, ShoppingCart, Package, MoreHorizontal, ArrowUpRight, Clock, CheckCircle2, Loader2 } from "lucide-react";
+import { Download, TrendingUp, DollarSign, Users, ShoppingCart, Package, MoreHorizontal, ArrowUpRight, Clock, CheckCircle2, Loader2, ClipboardList, Gavel, Truck, Receipt } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/hooks/use-toast";
-import { analyticsApi, poApi, rfqApi, vendorApi, bidApi, getVendorNameMap } from "@/lib/api";
-import { displayVendorName } from "@/lib/display";
+import { analyticsApi, poApi, rfqApi, vendorApi, getVendorNameMap } from "@/lib/api";
+import { displayVendorName, formatPoRef, formatRfqRef } from "@/lib/display";
+import { formatMoney } from "@/lib/format";
+import { StatusChip } from "@/components/status-chip";
 import { useAuthStore, isVendorRole } from "@/lib/auth-store";
 import { getHomePath } from "@/components/require-role";
+import { useSearchParams } from "next/navigation";
 import {
   BarChart,
   Bar,
@@ -86,7 +89,7 @@ interface Activity {
   time: string;
 }
 
-export default function DashboardPage() {
+function HomePageContent() {
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +99,8 @@ export default function DashboardPage() {
   const [rfqs, setRfqs] = useState<any[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const homeView = searchParams.get("view");
   const { toast } = useToast();
   const user = useAuthStore((state) => state.user);
   const roleFamily = useAuthStore((state) => state.roleFamily);
@@ -112,22 +117,34 @@ export default function DashboardPage() {
     return userRoleUpper === String(po.requiredApproverRole).toUpperCase();
   }
 
-  // Redirect vendor-family users to sales home; audit-only users to auditor home
+  // Sales users keep a dedicated portal home
   useEffect(() => {
     if (!user) return;
     const role = user.role || user.roleName;
-    if (isVendorRole(role, roleFamily) || (hasPermission("audit:read") && !hasPermission("po:create") && !hasPermission("analytics:read"))) {
+    if (isVendorRole(role, roleFamily)) {
       router.replace(getHomePath(role, useAuthStore.getState().permissions, hasPermission, roleFamily));
     }
   }, [user, router, hasPermission, roleFamily]);
+
+  // Legacy bookmarks: /?view=ops|approvals|executive|compliance → role dashboards
+  useEffect(() => {
+    const viewMap: Record<string, string> = {
+      ops: "/dashboard/ops",
+      approvals: "/dashboard/approvals",
+      executive: "/dashboard/executive",
+      compliance: "/dashboard/compliance",
+    };
+    if (homeView && viewMap[homeView]) {
+      router.replace(viewMap[homeView]);
+    }
+  }, [homeView, router]);
 
   useEffect(() => {
     if (!user) return;
     const role = user.role || user.roleName;
     if (isVendorRole(role, roleFamily)) return;
-    if (hasPermission("audit:read") && !hasPermission("po:create") && !hasPermission("analytics:read")) return;
     loadDashboardData();
-  }, [user, hasPermission]);
+  }, [user, hasPermission, roleFamily]);
 
   // Generate activity feed from POs, RFQs and vendors
   function generateActivities(pos: any[], rfqList: any[], vendorList: any[]): Activity[] {
@@ -189,7 +206,7 @@ export default function DashboardPage() {
       const normalisedPOs = poList.map((po: any) => ({
         ...po,
         id: String(po.id || po.poId),
-        poNumber: po.poNumber || `PO-${String(po.poId || po.id).padStart(6, "0")}`,
+        poNumber: formatPoRef(po.poId || po.id, po.poNumber),
         vendorName: displayVendorName(po.vendorId, { name: po.vendorName, map: vendorMap, empty: "N/A" }),
         createdAt: po.createdAt || po.issueDate,
         deliveryDate: po.deliveryDate || po.expectedDeliveryDate,
@@ -201,7 +218,7 @@ export default function DashboardPage() {
         ...r,
         id: String(r.id || r.rfqId),
         rfqId: r.rfqId || r.id,
-        rfqNumber: r.rfqNumber || `RFQ-${String(r.rfqId || r.id).padStart(6, "0")}`,
+        rfqNumber: formatRfqRef(r.rfqId || r.id, r.rfqNumber),
       }));
 
       const categoryMap = new Map<number, string>();
@@ -277,8 +294,18 @@ export default function DashboardPage() {
         {/* Page Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-semibold text-gray-900">Dashboard</h1>
-            <p className="text-xs text-gray-500 mt-0.5">Overview of procurement activities</p>
+            <h1 className="text-xl font-semibold text-gray-900">Home</h1>
+            <p className="text-xs text-gray-500 mt-0.5">
+              {homeView === "ops"
+                ? "Ops queue — RFQs and orders needing action"
+                : homeView === "approvals"
+                ? "Approvals — review pending purchase orders"
+                : homeView === "executive"
+                ? "Executive overview — spend and pipeline"
+                : homeView === "compliance"
+                ? "Compliance — audit and vendor readiness"
+                : "Your procure-to-pay overview"}
+            </p>
           </div>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" className="text-xs h-8" onClick={() => router.push('/analytics')}>
@@ -286,7 +313,7 @@ export default function DashboardPage() {
               Reports
             </Button>
             {canCreatePO && (
-              <Button size="sm" className="text-xs h-8" onClick={() => router.push('/procurement')}>
+              <Button size="sm" className="text-xs h-8" onClick={() => router.push('/orders')}>
                 <ShoppingCart className="mr-1.5 h-3.5 w-3.5" />
                 New PO
               </Button>
@@ -363,7 +390,7 @@ export default function DashboardPage() {
                         <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                       ))}
                     </Pie>
-                    <Tooltip formatter={(value: number) => [`$${value.toLocaleString()}`, "Spend"]} />
+                    <Tooltip formatter={(value: number) => [formatMoney(value), "Spend"]} />
                     <Legend fontSize={11} />
                   </PieChart>
                 </ResponsiveContainer>
@@ -404,14 +431,7 @@ export default function DashboardPage() {
                       <p className="text-xs font-medium text-gray-900">{activity.title}</p>
                       <p className="text-[10px] text-gray-500">{activity.vendor} • {activity.time}</p>
                     </div>
-                    <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                      activity.status === "approved" ? "bg-emerald-100 text-emerald-700" :
-                      activity.status === "delivered" ? "bg-blue-100 text-blue-700" :
-                      activity.status === "paid" ? "bg-emerald-100 text-emerald-700" :
-                      "bg-gray-100 text-gray-600"
-                    }`}>
-                      {activity.status}
-                    </span>
+                    <StatusChip status={activity.status} />
                   </div>
                 ))
                 )}
@@ -423,8 +443,10 @@ export default function DashboardPage() {
           <div className="border border-gray-200 rounded overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
               <p className="text-sm font-medium text-gray-700">Pending Approvals</p>
-              <Button variant="ghost" size="icon" className="h-7 w-7">
-                <ArrowUpRight className="h-4 w-4" />
+              <Button variant="ghost" size="icon" className="h-7 w-7" asChild>
+                <Link href="/orders?tab=approve" aria-label="View all pending approvals">
+                  <ArrowUpRight className="h-4 w-4" />
+                </Link>
               </Button>
             </div>
             <div className="p-4">
@@ -437,12 +459,12 @@ export default function DashboardPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <p className="text-xs font-medium text-gray-900">{po.description || po.title || "PO #" + po.poNumber}</p>
-                          <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700">PENDING</span>
+                          <StatusChip status="PENDING" />
                         </div>
                         <p className="text-[10px] text-gray-500">Purchase Order • {po.vendorName || "Unknown Vendor"}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-xs font-medium text-gray-900">${po.totalAmount?.toLocaleString() || 0}</p>
+                        <p className="text-xs font-medium text-gray-900">{formatMoney(po.totalAmount)}</p>
                         <div className="flex gap-1 mt-1">
                           {canRejectPO && <Button size="sm" variant="outline" className="h-6 text-[10px] px-2" onClick={() => handleRejectPO(po.id)}>Reject</Button>}
                           {canUserApproveThisPO(po) && <Button size="sm" className="h-6 text-[10px] px-2" onClick={() => handleApprovePO(po.id)}>Approve</Button>}
@@ -453,7 +475,7 @@ export default function DashboardPage() {
                 )}
               </div>
               <Button variant="outline" size="sm" className="w-full mt-3 text-xs h-8" asChild>
-                <Link href="/procurement">View All Pending</Link>
+                <Link href="/orders?tab=approve">View All Pending</Link>
               </Button>
             </div>
           </div>
@@ -466,10 +488,34 @@ export default function DashboardPage() {
           </div>
           <div className="p-3">
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {hasPermission("requisitions:create") && (
+                <Button variant="outline" size="sm" className="justify-start text-xs h-8" onClick={() => router.push('/requisitions')}>
+                  <ClipboardList className="mr-2 h-3.5 w-3.5" />
+                  New requisition
+                </Button>
+              )}
+              {hasPermission("rfq:create") && (
+                <Button variant="outline" size="sm" className="justify-start text-xs h-8" onClick={() => router.push('/rfq')}>
+                  <Gavel className="mr-2 h-3.5 w-3.5" />
+                  Source / RFQ
+                </Button>
+              )}
               {canCreatePO && (
-                <Button variant="outline" size="sm" className="justify-start text-xs h-8" onClick={() => router.push('/procurement')}>
+                <Button variant="outline" size="sm" className="justify-start text-xs h-8" onClick={() => router.push('/orders')}>
                   <ShoppingCart className="mr-2 h-3.5 w-3.5" />
                   Create Purchase Order
+                </Button>
+              )}
+              {hasPermission("deliveries:update") && (
+                <Button variant="outline" size="sm" className="justify-start text-xs h-8" onClick={() => router.push('/deliveries')}>
+                  <Truck className="mr-2 h-3.5 w-3.5" />
+                  Receive goods
+                </Button>
+              )}
+              {hasPermission("invoices:read") && (
+                <Button variant="outline" size="sm" className="justify-start text-xs h-8" onClick={() => router.push('/invoices')}>
+                  <Receipt className="mr-2 h-3.5 w-3.5" />
+                  Pay / invoices
                 </Button>
               )}
               {hasPermission("vendors:create") && (
@@ -495,5 +541,14 @@ export default function DashboardPage() {
         </div>
       </div>
     </DashboardLayout>
+  );
+}
+
+
+export default function HomePage() {
+  return (
+    <Suspense fallback={null}>
+      <HomePageContent />
+    </Suspense>
   );
 }

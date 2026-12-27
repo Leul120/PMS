@@ -1,16 +1,27 @@
 package com.procurement.procurementservice.service;
 
 import com.procurement.procurementservice.domain.ApprovalMode;
-import com.procurement.procurementservice.domain.WorkflowEntityType;
 import com.procurement.procurementservice.dto.WorkflowContextDto;
 import com.procurement.procurementservice.dto.WorkflowDefinitionDto;
 import com.procurement.procurementservice.dto.WorkflowDefinitionRequest;
+import com.procurement.procurementservice.dto.WorkflowDocumentRequirementDto;
 import com.procurement.procurementservice.dto.WorkflowMatchContext;
+import com.procurement.procurementservice.dto.WorkflowStateDto;
 import com.procurement.procurementservice.dto.WorkflowStepDto;
+import com.procurement.procurementservice.dto.WorkflowTransitionDto;
+import com.procurement.procurementservice.dto.WorkflowTransitionValidationRequest;
+import com.procurement.procurementservice.dto.WorkflowTransitionValidationResponse;
 import com.procurement.procurementservice.entity.ApprovalWorkflowDefinition;
 import com.procurement.procurementservice.entity.ApprovalWorkflowStep;
+import com.procurement.procurementservice.entity.WorkflowDocumentRequirement;
+import com.procurement.procurementservice.entity.WorkflowState;
+import com.procurement.procurementservice.entity.WorkflowTransition;
 import com.procurement.procurementservice.repository.ApprovalWorkflowDefinitionRepository;
 import com.procurement.procurementservice.repository.ApprovalWorkflowStepRepository;
+import com.procurement.procurementservice.repository.ProcurementAttachmentRepository;
+import com.procurement.procurementservice.repository.WorkflowDocumentRequirementRepository;
+import com.procurement.procurementservice.repository.WorkflowStateRepository;
+import com.procurement.procurementservice.repository.WorkflowTransitionRepository;
 import com.procurement.procurementservice.tenant.TenantContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,34 +42,17 @@ public class WorkflowEngineService {
 
     private final ApprovalWorkflowDefinitionRepository definitionRepository;
     private final ApprovalWorkflowStepRepository stepRepository;
+    private final WorkflowStateRepository stateRepository;
+    private final WorkflowTransitionRepository transitionRepository;
+    private final WorkflowDocumentRequirementRepository documentRequirementRepository;
+    private final ProcurementAttachmentRepository attachmentRepository;
     private final DelegationService delegationService;
 
     @Transactional(readOnly = true)
     public ApprovalWorkflowDefinition getActiveDefinition(Long tenantId, String entityType) {
-        return definitionRepository.findByTenantIdAndEntityTypeAndActiveTrue(tenantId, entityType)
-            .orElseGet(() -> ensureDefault(tenantId, entityType));
-    }
-
-    @Transactional
-    public ApprovalWorkflowDefinition ensureDefault(Long tenantId, String entityType) {
-        var existing = definitionRepository.findByTenantIdAndEntityTypeAndActiveTrue(tenantId, entityType);
-        if (existing.isPresent()) return existing.get();
-
-        ApprovalWorkflowDefinition def = new ApprovalWorkflowDefinition();
-        def.setTenantId(tenantId);
-        def.setEntityType(entityType);
-        def.setActive(true);
-        def.setName(switch (entityType != null ? entityType : "") {
-            case WorkflowEntityType.REQUISITION -> "Requisition approval (configure in Settings)";
-            case WorkflowEntityType.PURCHASE_ORDER -> "PO approval (configure in Settings)";
-            case WorkflowEntityType.INVENTORY_ADJUSTMENT -> "Inventory adjustment (configure in Settings)";
-            default -> "Workflow (configure in Settings)";
-        });
-        def.setApprovalMode(ApprovalMode.defaultForEntity(entityType));
-        def.setAutoApproveBelowAmount(new BigDecimal("999999999999"));
-        def = definitionRepository.save(def);
-        log.info("Created empty workflow shell {} for tenant {}", entityType, tenantId);
-        return def;
+        return definitionRepository.findFirstByTenantIdAndEntityTypeAndActiveTrue(tenantId, entityType)
+            .orElseThrow(() -> new IllegalStateException(
+                "No active workflow is configured for '" + entityType + "'. Configure and activate it in Settings."));
     }
 
     @Transactional(readOnly = true)
@@ -152,12 +146,12 @@ public class WorkflowEngineService {
 
     @Transactional(readOnly = true)
     public String requiredPoApproverRole(Long tenantId, BigDecimal amount) {
-        return requiredTierApproverRole(tenantId, WorkflowEntityType.PURCHASE_ORDER, amount);
+        return requiredTierApproverRole(tenantId, "PURCHASE_ORDER", amount);
     }
 
     @Transactional(readOnly = true)
     public boolean isPoAutoApproved(Long tenantId, BigDecimal amount) {
-        return isAutoApproved(tenantId, WorkflowEntityType.PURCHASE_ORDER, amount);
+        return isAutoApproved(tenantId, "PURCHASE_ORDER", amount);
     }
 
     @Transactional(readOnly = true)
@@ -171,9 +165,6 @@ public class WorkflowEngineService {
     }
 
     private String effectiveMode(ApprovalWorkflowDefinition def) {
-        if (def.getApprovalMode() == null || def.getApprovalMode().isBlank()) {
-            return ApprovalMode.defaultForEntity(def.getEntityType());
-        }
         return ApprovalMode.normalize(def.getApprovalMode());
     }
 
@@ -319,24 +310,28 @@ public class WorkflowEngineService {
 
     @Transactional
     public WorkflowDefinitionDto upsertDefinition(Long tenantId, WorkflowDefinitionRequest request) {
-        ApprovalWorkflowDefinition def;
-        if (request.getEntityType() == null) {
+        if (request.getEntityType() == null || request.getEntityType().isBlank()) {
             throw new IllegalArgumentException("entityType is required");
         }
-        var active = definitionRepository.findByTenantIdAndEntityTypeAndActiveTrue(tenantId, request.getEntityType());
-        def = active.orElseGet(ApprovalWorkflowDefinition::new);
+        if (request.getName() == null || request.getName().isBlank()) {
+            throw new IllegalArgumentException("Workflow name is required");
+        }
+        if (request.getApprovalMode() == null || request.getApprovalMode().isBlank()) {
+            throw new IllegalArgumentException("approvalMode is required");
+        }
+        String entityType = request.getEntityType().trim().toUpperCase();
+        String name = request.getName().trim();
+        ApprovalWorkflowDefinition def = definitionRepository
+            .findByTenantIdAndEntityTypeAndName(tenantId, entityType, name)
+            .orElseGet(ApprovalWorkflowDefinition::new);
         def.setTenantId(tenantId);
-        def.setEntityType(request.getEntityType());
-        def.setName(request.getName() != null ? request.getName() : def.getName());
+        def.setEntityType(entityType);
+        def.setName(name);
         if (request.getActive() != null) def.setActive(request.getActive());
         if (request.getAutoApproveBelowAmount() != null) {
             def.setAutoApproveBelowAmount(request.getAutoApproveBelowAmount());
         }
-        if (request.getApprovalMode() != null && !request.getApprovalMode().isBlank()) {
-            def.setApprovalMode(ApprovalMode.normalize(request.getApprovalMode()));
-        } else if (def.getApprovalMode() == null || def.getApprovalMode().isBlank()) {
-            def.setApprovalMode(ApprovalMode.defaultForEntity(request.getEntityType()));
-        }
+        def.setApprovalMode(ApprovalMode.normalize(request.getApprovalMode()));
         if (request.getRemindAfterHours() != null) {
             def.setRemindAfterHours(request.getRemindAfterHours());
         }
@@ -349,15 +344,33 @@ public class WorkflowEngineService {
         def.setUpdatedAt(LocalDateTime.now());
         def = definitionRepository.save(def);
 
+        // One active definition is selected per document type. Previous definitions remain as
+        // editable history, but cannot be selected accidentally at runtime.
+        if (def.isActive()) {
+            Long workflowId = def.getId();
+            List<ApprovalWorkflowDefinition> previousActive =
+                definitionRepository.findByTenantIdAndEntityTypeAndActiveTrue(tenantId, entityType);
+            previousActive.stream()
+                .filter(existing -> !existing.getId().equals(workflowId))
+                .forEach(existing -> {
+                    existing.setActive(false);
+                    existing.setUpdatedAt(LocalDateTime.now());
+                });
+            definitionRepository.saveAll(previousActive);
+        }
+
         if (request.getSteps() != null) {
             stepRepository.deleteByWorkflowId(def.getId());
             int order = 1;
             for (WorkflowStepDto sd : request.getSteps()) {
+                if (sd.getApproverRole() == null || sd.getApproverRole().isBlank()) {
+                    throw new IllegalArgumentException("Every workflow step requires an approver role");
+                }
                 ApprovalWorkflowStep step = new ApprovalWorkflowStep();
                 step.setTenantId(tenantId);
                 step.setWorkflowId(def.getId());
                 step.setStepOrder(sd.getStepOrder() != null ? sd.getStepOrder() : order++);
-                step.setApproverRole(sd.getApproverRole());
+                step.setApproverRole(sd.getApproverRole().trim());
                 step.setTriggerMinAmount(sd.getTriggerMinAmount() != null
                     ? sd.getTriggerMinAmount() : BigDecimal.ZERO);
                 step.setLabel(sd.getLabel());
@@ -367,14 +380,95 @@ public class WorkflowEngineService {
                 stepRepository.save(step);
             }
         }
+        replaceLifecycle(tenantId, def.getId(), request.getStates(), request.getTransitions());
         return toDefinitionDto(def);
     }
 
-    @Transactional
-    public void seedDefaultsForTenant(Long tenantId) {
-        ensureDefault(tenantId, WorkflowEntityType.REQUISITION);
-        ensureDefault(tenantId, WorkflowEntityType.PURCHASE_ORDER);
-        ensureDefault(tenantId, WorkflowEntityType.INVENTORY_ADJUSTMENT);
+    private void replaceLifecycle(Long tenantId, Long workflowId, List<WorkflowStateDto> states,
+                                  List<WorkflowTransitionDto> transitions) {
+        if (states == null && transitions == null) return;
+        List<WorkflowTransition> existingTransitions = transitionRepository.findByWorkflowIdOrderByIdAsc(workflowId);
+        if (!existingTransitions.isEmpty()) {
+            documentRequirementRepository.deleteByTransitionIdIn(existingTransitions.stream().map(WorkflowTransition::getId).toList());
+        }
+        transitionRepository.deleteByWorkflowId(workflowId);
+        stateRepository.deleteByWorkflowId(workflowId);
+
+        if (states != null) {
+            int order = 1;
+            for (WorkflowStateDto source : states) {
+                if (source.getStateKey() == null || source.getStateKey().isBlank() || source.getLabel() == null || source.getLabel().isBlank()) {
+                    throw new IllegalArgumentException("Every workflow state requires a key and label");
+                }
+                WorkflowState state = new WorkflowState();
+                state.setTenantId(tenantId);
+                state.setWorkflowId(workflowId);
+                state.setStateKey(normalizeKey(source.getStateKey()));
+                state.setLabel(source.getLabel().trim());
+                state.setDisplayOrder(source.getDisplayOrder() != null ? source.getDisplayOrder() : order++);
+                state.setInitialState(Boolean.TRUE.equals(source.getInitialState()));
+                state.setTerminalState(Boolean.TRUE.equals(source.getTerminalState()));
+                stateRepository.save(state);
+            }
+        }
+        if (transitions != null) {
+            for (WorkflowTransitionDto source : transitions) {
+                if (source.getFromState() == null || source.getToState() == null || source.getLabel() == null || source.getLabel().isBlank()) {
+                    throw new IllegalArgumentException("Every workflow transition requires fromState, toState, and label");
+                }
+                WorkflowTransition transition = new WorkflowTransition();
+                transition.setTenantId(tenantId);
+                transition.setWorkflowId(workflowId);
+                transition.setFromState(normalizeKey(source.getFromState()));
+                transition.setToState(normalizeKey(source.getToState()));
+                transition.setLabel(source.getLabel().trim());
+                transition.setActionKey(blankToNull(source.getActionKey()));
+                transition.setTemplateKey(blankToNull(source.getTemplateKey()));
+                transition.setStampKey(blankToNull(source.getStampKey()));
+                transition.setActionRole(blankToNull(source.getActionRole()));
+                transition.setNotifyRoles(blankToNull(source.getNotifyRoles()));
+                transition.setInstructions(blankToNull(source.getInstructions()));
+                transition.setSignatureRules(blankToNull(source.getSignatureRules()));
+                transition = transitionRepository.save(transition);
+                if (source.getRequiredDocuments() != null) {
+                    for (WorkflowDocumentRequirementDto document : source.getRequiredDocuments()) {
+                        if (document.getDocumentCategory() == null || document.getDocumentCategory().isBlank()) {
+                            throw new IllegalArgumentException("Required documents need a category");
+                        }
+                        WorkflowDocumentRequirement requirement = new WorkflowDocumentRequirement();
+                        requirement.setTenantId(tenantId);
+                        requirement.setTransitionId(transition.getId());
+                        requirement.setDocumentCategory(normalizeKey(document.getDocumentCategory()));
+                        requirement.setTemplateKey(blankToNull(document.getTemplateKey()));
+                        documentRequirementRepository.save(requirement);
+                    }
+                }
+            }
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public WorkflowTransitionValidationResponse validateTransition(Long tenantId,
+                                                                     WorkflowTransitionValidationRequest request) {
+        if (request.getEntityType() == null || request.getEntityId() == null) {
+            throw new IllegalArgumentException("entityType and entityId are required");
+        }
+        ApprovalWorkflowDefinition definition = getActiveDefinition(tenantId, normalizeKey(request.getEntityType()));
+        WorkflowTransition transition = transitionRepository.findByWorkflowIdAndFromStateAndToState(
+                definition.getId(), normalizeKey(request.getFromState()), normalizeKey(request.getToState()))
+            .orElseThrow(() -> new IllegalArgumentException("This state transition is not configured"));
+        Set<String> uploaded = attachmentRepository
+            .findByTenantIdAndEntityTypeAndEntityIdOrderByUploadedAtDesc(tenantId, normalizeKey(request.getEntityType()), request.getEntityId())
+            .stream().map(a -> a.getDocumentCategory())
+            .filter(category -> category != null && !category.isBlank())
+            .map(this::normalizeKey).collect(Collectors.toSet());
+        List<String> missing = documentRequirementRepository.findByTransitionId(transition.getId()).stream()
+            .map(WorkflowDocumentRequirement::getDocumentCategory)
+            .filter(category -> !uploaded.contains(normalizeKey(category)))
+            .toList();
+        return WorkflowTransitionValidationResponse.builder()
+            .allowed(missing.isEmpty()).transitionLabel(transition.getLabel())
+            .missingDocumentCategories(missing).build();
     }
 
     private WorkflowDefinitionDto toDefinitionDto(ApprovalWorkflowDefinition def) {
@@ -389,6 +483,8 @@ public class WorkflowEngineService {
             .escalateAfterHours(def.getEscalateAfterHours())
             .escalateToRole(def.getEscalateToRole())
             .steps(loadSteps(def.getId()).stream().map(this::toDto).toList())
+            .states(stateRepository.findByWorkflowIdOrderByDisplayOrderAsc(def.getId()).stream().map(this::toDto).toList())
+            .transitions(transitionRepository.findByWorkflowIdOrderByIdAsc(def.getId()).stream().map(this::toDto).toList())
             .build();
     }
 
@@ -402,6 +498,35 @@ public class WorkflowEngineService {
             .matchCategory(s.getMatchCategory())
             .matchCostCenter(s.getMatchCostCenter())
             .build();
+    }
+
+    private WorkflowStateDto toDto(WorkflowState state) {
+        WorkflowStateDto dto = new WorkflowStateDto();
+        dto.setStateKey(state.getStateKey()); dto.setLabel(state.getLabel()); dto.setDisplayOrder(state.getDisplayOrder());
+        dto.setInitialState(state.isInitialState()); dto.setTerminalState(state.isTerminalState());
+        return dto;
+    }
+
+    private WorkflowTransitionDto toDto(WorkflowTransition transition) {
+        WorkflowTransitionDto dto = new WorkflowTransitionDto();
+        dto.setId(transition.getId());
+        dto.setFromState(transition.getFromState()); dto.setToState(transition.getToState());
+        dto.setLabel(transition.getLabel()); dto.setActionKey(transition.getActionKey());
+        dto.setTemplateKey(transition.getTemplateKey()); dto.setStampKey(transition.getStampKey());
+        dto.setActionRole(transition.getActionRole()); dto.setNotifyRoles(transition.getNotifyRoles());
+        dto.setInstructions(transition.getInstructions());
+        dto.setSignatureRules(transition.getSignatureRules());
+        dto.setRequiredDocuments(documentRequirementRepository.findByTransitionId(transition.getId()).stream().map(requirement -> {
+            WorkflowDocumentRequirementDto document = new WorkflowDocumentRequirementDto();
+            document.setDocumentCategory(requirement.getDocumentCategory()); document.setTemplateKey(requirement.getTemplateKey());
+            return document;
+        }).toList());
+        return dto;
+    }
+
+    private String normalizeKey(String value) {
+        if (value == null || value.isBlank()) throw new IllegalArgumentException("Workflow key is required");
+        return value.trim().toUpperCase().replaceAll("\\s+", "_");
     }
 
     private static String blankToNull(String s) {

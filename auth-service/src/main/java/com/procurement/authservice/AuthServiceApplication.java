@@ -1,5 +1,6 @@
 package com.procurement.authservice;
 
+import com.aisynapse.sdk.annotation.EnableSynapse;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
@@ -13,6 +14,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 @EnableRetry
 @EnableMethodSecurity
 @EnableJpaRepositories(basePackages = "com.procurement.authservice.repository")
+@EnableSynapse
 public class AuthServiceApplication {
     public static void main(String[] args) {
         SpringApplication.run(AuthServiceApplication.class, args);

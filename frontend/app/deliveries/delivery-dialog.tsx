@@ -11,6 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { poApi, deliveryApi } from "@/lib/api";
+import { formatPoRef } from "@/lib/display";
+import { formatMoney } from "@/lib/format";
 import {
   QUALITY_RATINGS,
   QUALITY_ISSUE_TYPES,
@@ -186,8 +188,8 @@ export function DeliveryDialog({ open, onOpenChange, onSuccess, prefilledPoId }:
               <SelectContent>
                 {purchaseOrders.map((po: any) => {
                   const id = String(po.poId || po.id);
-                  const label = po.poNumber || `PO-${id.padStart(6, "0")}`;
-                  const amount = po.totalAmount != null ? ` — $${Number(po.totalAmount).toLocaleString()}` : "";
+                  const label = formatPoRef(id, po.poNumber);
+                  const amount = po.totalAmount != null ? ` — ${formatMoney(Number(po.totalAmount))}` : "";
                   return (
                     <SelectItem key={id} value={id}>
                       {label}{amount}

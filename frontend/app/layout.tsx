@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { ProtectedRoute } from "@/components/protected-route";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { SessionExpiryWarning } from "@/components/session-expiry-warning";
+import { SynapseProvider } from "@/components/synapse-provider";
 
 export const metadata: Metadata = {
   title: "ProcurePro - Enterprise Procurement Management",
@@ -28,7 +29,9 @@ export default function RootLayout({
         >
           <ErrorBoundary>
             <ProtectedRoute>
-              {children}
+              <SynapseProvider>
+                {children}
+              </SynapseProvider>
             </ProtectedRoute>
           </ErrorBoundary>
           <SessionExpiryWarning />

@@ -27,17 +27,24 @@ const VARIANT_STYLES: Record<Variant, { box: string; text: string; link: string 
 export function WorkflowNextStep({
   message,
   href,
+  onClick,
   linkLabel,
   variant = "emerald",
   className,
 }: {
   message: string;
-  href: string;
+  href?: string;
+  onClick?: () => void;
   linkLabel: string;
   variant?: Variant;
   className?: string;
 }) {
   const styles = VARIANT_STYLES[variant];
+  const actionClass = cn(
+    "text-[11px] font-medium hover:underline flex items-center gap-1 shrink-0",
+    styles.link,
+  );
+
   return (
     <div
       className={cn(
@@ -47,16 +54,17 @@ export function WorkflowNextStep({
       )}
     >
       <p className={cn("text-[11px]", styles.text)}>{message}</p>
-      <Link
-        href={href}
-        className={cn(
-          "text-[11px] font-medium hover:underline flex items-center gap-1 shrink-0",
-          styles.link,
-        )}
-      >
-        {linkLabel}
-        <ArrowRight className="h-3 w-3" aria-hidden />
-      </Link>
+      {href ? (
+        <Link href={href} className={actionClass}>
+          {linkLabel}
+          <ArrowRight className="h-3 w-3" aria-hidden />
+        </Link>
+      ) : (
+        <button type="button" onClick={onClick} className={actionClass}>
+          {linkLabel}
+          <ArrowRight className="h-3 w-3" aria-hidden />
+        </button>
+      )}
     </div>
   );
 }

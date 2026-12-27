@@ -8,7 +8,7 @@ public class ResolutionRequest {
     @NotBlank
     private String resolution;
 
-    /** APPROVE_INVOICE or REJECT_INVOICE — determines linked invoice outcome. */
+    /** APPROVE_INVOICE | REJECT_INVOICE | REQUEST_CORRECTION */
     @NotBlank
     private String outcome;
 }

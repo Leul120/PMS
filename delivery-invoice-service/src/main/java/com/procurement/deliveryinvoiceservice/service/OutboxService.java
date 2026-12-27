@@ -27,8 +27,13 @@ public class OutboxService {
     @Transactional
     public void enqueue(String topic, String messageKey, Object payload) {
         Long tenantId = TenantContext.getCurrentTenant();
+        enqueueForTenant(tenantId != null ? tenantId : 0L, topic, messageKey, payload);
+    }
+
+    @Transactional
+    public void enqueueForTenant(Long tenantId, String topic, String messageKey, Object payload) {
         OutboxEvent event = new OutboxEvent();
-        event.setTenantId(tenantId != null ? tenantId : 0L);
+        event.setTenantId(tenantId);
         event.setTopic(topic);
         event.setMessageKey(messageKey);
         try {

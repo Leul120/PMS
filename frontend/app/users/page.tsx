@@ -27,6 +27,7 @@ import { useToast } from "@/hooks/use-toast";
 import { UserDialog } from "./user-dialog";
 import { PaginationControls } from "@/components/ui/pagination-controls";
 import { RequireAccess } from "@/components/require-role";
+import { StatusChip } from "@/components/status-chip";
 import {
   Plus, Search, MoreHorizontal, Mail, Loader2, AlertTriangle,
   Users, UserCheck, Shield, UserX, Download, ChevronDown, ChevronRight,
@@ -136,13 +137,9 @@ function TenantSection({
                   </TableCell>
                   <TableCell className="py-2.5">
                     {user.accountLocked ? (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-100 text-red-700">
-                        <Lock className="h-2.5 w-2.5" />Locked
-                      </span>
-                    ) : user.active ? (
-                      <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-100 text-emerald-700">Active</span>
+                      <StatusChip status="LOCKED" label="Locked" />
                     ) : (
-                      <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-500">Inactive</span>
+                      <StatusChip status={user.active ? "ACTIVE" : "INACTIVE"} />
                     )}
                   </TableCell>
                   <TableCell className="text-[11px] text-gray-500 py-2.5">
@@ -530,10 +527,8 @@ export default function UsersPage() {
                   )}
                   <TableCell className="py-2.5">
                     {user.accountLocked
-                      ? <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-100 text-red-700"><Lock className="h-2.5 w-2.5" />Locked</span>
-                      : <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${user.active ? "bg-emerald-100 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>
-                          {user.active ? "Active" : "Inactive"}
-                        </span>
+                      ? <StatusChip status="LOCKED" label="Locked" />
+                      : <StatusChip status={user.active ? "ACTIVE" : "INACTIVE"} />
                     }
                   </TableCell>
                   <TableCell className="text-[11px] text-gray-500 py-2.5">
@@ -744,8 +739,8 @@ export default function UsersPage() {
                   )}
                   <div><p className="text-gray-500">Status</p>
                     {detailUser.accountLocked
-                      ? <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-100 text-red-700 mt-0.5"><Lock className="h-2.5 w-2.5" />Locked</span>
-                      : <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium mt-0.5 ${detailUser.active ? "bg-emerald-100 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>{detailUser.active ? "Active" : "Inactive"}</span>
+                      ? <StatusChip status="LOCKED" label="Locked" className="mt-0.5" />
+                      : <StatusChip status={detailUser.active ? "ACTIVE" : "INACTIVE"} className="mt-0.5" />
                     }
                   </div>
                   <div><p className="text-gray-500">Joined</p><p className="font-medium mt-0.5">{detailUser.createdAt ? new Date(detailUser.createdAt).toLocaleDateString() : "—"}</p></div>

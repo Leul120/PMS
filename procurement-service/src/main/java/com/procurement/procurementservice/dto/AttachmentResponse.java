@@ -16,6 +16,7 @@ public class AttachmentResponse {
     private String entityType;
     private Long entityId;
     private String documentName;
+    private String documentCategory;
     private String originalFilename;
     private String contentType;
     private Long uploadedBy;

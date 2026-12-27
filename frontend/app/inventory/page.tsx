@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/table";
 import { RequireAccess } from "@/components/require-role";
 import { ColumnCustomizer } from "@/components/column-customizer";
+import { ProcurementPipelineBanner } from "@/components/procurement-pipeline-banner";
 import { useListDeepLink } from "@/hooks/use-list-deep-link";
 import { useTableColumns } from "@/hooks/use-table-columns";
 import { useAuthStore } from "@/lib/auth-store";
@@ -396,7 +397,13 @@ export default function InventoryPage() {
     loadInventory(currentPage);
   }, [canAccess, currentPage, loadInventory]);
 
-  useListDeepLink(inventory, loading, (item) => setDetailItem(item), { paramNames: ["id"] });
+  useListDeepLink(inventory, loading, (item) => setDetailItem(item), {
+    paramNames: ["id"],
+    resolve: async (_param, value) => {
+      const raw = await inventoryApi.getById(value).catch(() => null);
+      return raw ? mapInventoryItem(raw) : null;
+    },
+  });
 
   useEffect(() => {
     if (!canAccess) return;
@@ -441,14 +448,15 @@ export default function InventoryPage() {
     <RequireAccess permission="inventory:read">
     <DashboardLayout>
       <div className="space-y-4">
+          <ProcurementPipelineBanner activeStep="inventory" />
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl font-semibold text-gray-900">Inventory</h1>
-            <p className="text-xs text-gray-500 mt-0.5">Track and manage stock levels across all locations</p>
+            <h1 className="text-xl font-semibold text-gray-900">Stock</h1>
+            <p className="text-xs text-gray-500 mt-0.5">Stock catalog — open Warehouse ops for receiving and movements</p>
           </div>
           <div className="flex gap-2">
             <Button asChild variant="outline" size="sm" className="text-xs h-8">
-              <Link href="/inventory/ops">Ops</Link>
+              <Link href="/inventory/ops">Warehouse ops</Link>
             </Button>
             <Button
               variant="outline"

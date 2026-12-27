@@ -5,8 +5,10 @@ import { DashboardLayout } from "@/components/dashboard-layout";
 import { Button } from "@/components/ui/button";
 import { RequireAccess } from "@/components/require-role";
 import { rfqApi, poApi, requisitionApi, vendorApi, getVendorNameMap } from "@/lib/api";
-import { displayVendorName } from "@/lib/display";
-import { useAuthStore } from "@/lib/auth-store";
+import { displayVendorName, formatPoRef, formatReqRef } from "@/lib/display";
+import { formatMoney, formatCompactMoney } from "@/lib/format";
+import { StatusChip } from "@/components/status-chip";
+import { useAuthStore, formatRoleLabel } from "@/lib/auth-store";
 import { useToast } from "@/hooks/use-toast";
 import Link from "next/link";
 import {
@@ -27,22 +29,11 @@ function daysAgo(dateStr: string) {
   return `${days}d ago`;
 }
 
-function StatusChip({ status }: { status: string }) {
-  const l = status?.toLowerCase() || "";
-  const cls = l.includes("approved") && !l.includes("pending")
-    ? "bg-emerald-100 text-emerald-700"
-    : l.includes("pending")
-    ? "bg-amber-100 text-amber-700"
-    : l.includes("rejected")
-    ? "bg-red-100 text-red-700"
-    : "bg-gray-100 text-gray-600";
-  return <span className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${cls}`}>{status}</span>;
-}
-
 export default function DirectorDashboardPage() {
   const { toast } = useToast();
   const hasRole = useAuthStore((state) => state.hasRole);
   const hasPermission = useAuthStore((state) => state.hasPermission);
+  const user = useAuthStore((state) => state.user);
 
   const [stats, setStats] = useState({
     pendingPOs: 0,
@@ -89,7 +80,7 @@ export default function DirectorDashboardPage() {
       setPendingPOs(
         pending.slice(0, 10).map((po: any) => ({
           id: String(po.id || po.poId),
-          poNumber: po.poNumber || `PO-${String(po.poId || po.id).padStart(6, "0")}`,
+          poNumber: formatPoRef(po.poId || po.id, po.poNumber),
           vendorName: displayVendorName(po.vendorId, { name: po.vendorName, map: vendorMap, empty: "N/A" }),
           totalAmount: Number(po.totalAmount) || 0,
           status: po.status,
@@ -100,7 +91,7 @@ export default function DirectorDashboardPage() {
       setPendingReqs(
         pendingR.slice(0, 10).map((r: any) => ({
           id: String(r.id || r.requisitionId),
-          reqNumber: r.requisitionNumber || `REQ-${String(r.requisitionId || r.id).padStart(6, "0")}`,
+          reqNumber: formatReqRef(r.requisitionId || r.id, r.requisitionNumber),
           department: r.department || "—",
           estimatedBudget: Number(r.estimatedBudget) || 0,
           status: r.status,
@@ -146,7 +137,7 @@ export default function DirectorDashboardPage() {
   async function handleApproveReq(reqId: string, reqNumber: string) {
     setActionLoading(`req-${reqId}`);
     try {
-      await requisitionApi.approve(reqId, { decision: "APPROVED", comments: "Approved by Director" });
+      await requisitionApi.approve(reqId, { decision: "APPROVED", comments: `Approved by ${formatRoleLabel(user?.role || user?.roleName)}` });
       toast({ title: "Approved", description: `${reqNumber} has been approved.` });
       loadData();
     } catch (err) {
@@ -159,7 +150,7 @@ export default function DirectorDashboardPage() {
   async function handleRejectReq(reqId: string, reqNumber: string) {
     setActionLoading(`req-${reqId}`);
     try {
-      await requisitionApi.approve(reqId, { decision: "REJECTED", comments: "Rejected by Director" });
+      await requisitionApi.approve(reqId, { decision: "REJECTED", comments: `Rejected by ${formatRoleLabel(user?.role || user?.roleName)}` });
       toast({ title: "Rejected", description: `${reqNumber} has been rejected.` });
       loadData();
     } catch (err) {
@@ -205,22 +196,20 @@ export default function DirectorDashboardPage() {
               {
                 label: "Pending POs",
                 value: stats.pendingPOs,
-                sub: stats.pendingPOs > 0 ? `$${pendingBudget.toLocaleString()}` : "none",
+                sub: stats.pendingPOs > 0 ? `${formatMoney(pendingBudget)}` : "none",
                 icon: ShoppingCart,
                 urgent: stats.pendingPOs > 0,
               },
               {
                 label: "Pending Requisitions",
                 value: stats.pendingReqs,
-                sub: stats.pendingReqs > 0 ? `$${pendingReqBudget.toLocaleString()}` : "none",
+                sub: stats.pendingReqs > 0 ? `${formatMoney(pendingReqBudget)}` : "none",
                 icon: ClipboardList,
                 urgent: stats.pendingReqs > 0,
               },
               {
                 label: "Total Spend",
-                value: stats.totalSpend >= 1_000_000
-                  ? `$${(stats.totalSpend / 1_000_000).toFixed(1)}M`
-                  : `$${(stats.totalSpend / 1000).toFixed(0)}K`,
+                value: formatCompactMoney(stats.totalSpend),
                 sub: "approved orders",
                 icon: DollarSign,
                 urgent: false,
@@ -301,7 +290,7 @@ export default function DirectorDashboardPage() {
                     Purchase Orders Awaiting Approval
                   </span>
                   <Button variant="ghost" size="sm" className="text-xs h-7 gap-1 text-gray-500" asChild>
-                    <Link href="/procurement">View all <ArrowRight className="h-3 w-3" /></Link>
+                    <Link href="/orders">View all <ArrowRight className="h-3 w-3" /></Link>
                   </Button>
                 </div>
                 <Table>
@@ -340,7 +329,7 @@ export default function DirectorDashboardPage() {
                             </TableCell>
                             <TableCell className="text-xs py-2.5 text-gray-700">{po.vendorName}</TableCell>
                             <TableCell className="text-xs font-semibold py-2.5 text-gray-900">
-                              ${po.totalAmount.toLocaleString()}
+                              {formatMoney(po.totalAmount)}
                             </TableCell>
                             <TableCell className="text-[10px] text-gray-500 py-2.5">
                               {po.createdAt ? daysAgo(po.createdAt) : "—"}
@@ -428,7 +417,7 @@ export default function DirectorDashboardPage() {
                             </TableCell>
                             <TableCell className="text-xs py-2.5 text-gray-700">{req.department}</TableCell>
                             <TableCell className="text-xs font-semibold py-2.5 text-gray-900">
-                              ${req.estimatedBudget.toLocaleString()}
+                              {formatMoney(req.estimatedBudget)}
                             </TableCell>
                             <TableCell className="text-[10px] py-2.5 text-gray-500 max-w-[160px] truncate">
                               {req.justification || "—"}
@@ -477,7 +466,7 @@ export default function DirectorDashboardPage() {
             <div className="p-3 grid grid-cols-2 md:grid-cols-4 gap-2">
               {[
                 { label: "View Analytics",    href: "/analytics",    icon: BarChart3    },
-                { label: "Purchase Orders",   href: "/procurement",  icon: ShoppingCart },
+                { label: "Purchase Orders",   href: "/orders",  icon: ShoppingCart },
                 { label: "All Requisitions",  href: "/requisitions", icon: ClipboardList },
                 { label: "Vendor Performance",href: "/vendors/performance", icon: TrendingUp },
               ].map(({ label, href, icon: Icon }) => (

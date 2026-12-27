@@ -11,12 +11,15 @@ public final class ApprovalMode {
     private ApprovalMode() {}
 
     public static String normalize(String mode) {
-        if (mode == null || mode.isBlank()) return TIER;
+        if (mode == null || mode.isBlank()) {
+            throw new IllegalArgumentException("approvalMode is required");
+        }
         String m = mode.trim().toUpperCase();
         return switch (m) {
             case SEQUENTIAL -> SEQUENTIAL;
+            case TIER -> TIER;
             case PARALLEL -> PARALLEL;
-            default -> TIER;
+            default -> throw new IllegalArgumentException("Unsupported approvalMode: " + mode);
         };
     }
 
@@ -32,10 +35,4 @@ public final class ApprovalMode {
         return TIER.equals(normalize(mode));
     }
 
-    public static String defaultForEntity(String entityType) {
-        if (WorkflowEntityType.REQUISITION.equals(entityType)) {
-            return SEQUENTIAL;
-        }
-        return TIER;
-    }
 }

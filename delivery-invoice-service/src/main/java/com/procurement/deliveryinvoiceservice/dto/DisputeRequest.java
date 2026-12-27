@@ -4,6 +4,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
+import java.util.List;
+
 @Data
 public class DisputeRequest {
     @NotNull
@@ -18,4 +20,7 @@ public class DisputeRequest {
     
     @NotBlank
     private String description;
+
+    /** Already-uploaded DISPUTE_EVIDENCE document IDs on the linked invoice. */
+    private List<Long> evidenceDocumentIds;
 }

@@ -17,4 +17,6 @@ public class WorkflowDefinitionRequest {
     private Integer escalateAfterHours;
     private String escalateToRole;
     private List<WorkflowStepDto> steps;
+    private List<WorkflowStateDto> states;
+    private List<WorkflowTransitionDto> transitions;
 }
