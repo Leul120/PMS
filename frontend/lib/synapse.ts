@@ -44,7 +44,7 @@ class AISynapseFrontendClient {
       debug: config.debug || false,
       environment: config.environment || process.env.NEXT_PUBLIC_SYNAPSE_ENVIRONMENT || 'development',
       version: config.version || process.env.NEXT_PUBLIC_APP_VERSION || '1.0.0',
-      repositoryName: config.repositoryName || process.env.NEXT_PUBLIC_SYNAPSE_REPOSITORY_NAME || 'leul/pms',
+      repositoryName: config.repositoryName || process.env.NEXT_PUBLIC_SYNAPSE_REPOSITORY_NAME || 'Leul120/PMS',
     };
 
     this.log('AI-Synapse Frontend Client initialized', this.config);

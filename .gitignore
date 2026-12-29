@@ -55,8 +55,6 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # Environment files (keep *.example committed as templates)
-.env
-.env.local
 .env.*.local
 !.env.example
 !**/.env.example
@@ -68,7 +66,6 @@ yarn-error.log*
 *.ipr
 
 # IDE - VS Code
-.vscode/
 *.code-workspace
 
 # IDE - Eclipse
@@ -136,3 +133,4 @@ application-dev.properties
 branch_structure.json
 temp_auto_push.bat
 temp_interactive_push.bat
+config.bat

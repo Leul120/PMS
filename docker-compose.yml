@@ -237,7 +237,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=api-gateway
     depends_on:
@@ -291,7 +291,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=auth-service
     depends_on:
@@ -322,7 +322,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=vendor-service
     depends_on:
@@ -357,7 +357,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=rfq-bidding-service
     depends_on:
@@ -397,7 +397,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=procurement-service
     depends_on:
@@ -438,7 +438,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=delivery-invoice-service
     depends_on:
@@ -473,7 +473,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=scoring-service
     depends_on:
@@ -523,7 +523,7 @@ services:
       - INVENTORY_LOW_STOCK_CHECK_MS=${INVENTORY_LOW_STOCK_CHECK_MS:-3600000}
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=inventory-service
     depends_on:
@@ -556,7 +556,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=analytics-service
     depends_on:
@@ -616,7 +616,7 @@ services:
       # AI-Synapse integration
       - AISYNAPSE_CORE_URL=http://aisynapse-core:8080
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
-      - SYNAPSE_REPOSITORY_NAME=leul/pms
+      - SYNAPSE_REPOSITORY_NAME=Leul120/PMS
       - SYNAPSE_ENVIRONMENT=production
       - JAVA_TOOL_OPTIONS=-Dsynapse.kafka.bootstrap.servers=kafka:9092 -Dsynapse.kafka.topic=synapse-events -Dsynapse.core.url=http://aisynapse-core:8080 -Dsynapse.source.name=notification-service
     depends_on:
@@ -645,7 +645,7 @@ services:
       - NEXT_PUBLIC_AISYNAPSE_CORE_URL=http://host.docker.internal:8081
       - NEXT_PUBLIC_SYNAPSE_ENVIRONMENT=production
       - NEXT_PUBLIC_APP_VERSION=1.0.0
-      - NEXT_PUBLIC_SYNAPSE_REPOSITORY_NAME=leul/pms
+      - NEXT_PUBLIC_SYNAPSE_REPOSITORY_NAME=Leul120/PMS
     depends_on:
       - api-gateway
     networks:
